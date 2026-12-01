@@ -1,6 +1,7 @@
-import { verifyBearerToken } from "better-auth/oauth2";
-import type { JWTPayload } from "jose";
-import { Result, Schema } from "effect";
+import { Clock, Effect, Layer, LayerMap, Redacted, Schema } from "effect";
+import { SecureRandom, Signature } from "effect/crypto";
+import { FetchHttpClient } from "effect/http";
+import { Jwks, Jwt } from "effect/jose";
 
 type McpSettingsEnv = { MCP_RESOURCE_URL: string; MCP_ALLOWED_ORIGINS?: string };
 
@@ -59,51 +60,75 @@ export function mcpSettings(env: McpSettingsEnv) {
   };
 }
 
+const clientIdSchema = Schema.String.check(Schema.isMinLength(1));
+
+// OAuth scopes are nonempty printable ASCII tokens separated by single spaces.
+const scopeSchema = Schema.String.check(
+  Schema.makeFilter((value) =>
+    value.split(" ").every((scope) => /^[!#-\u005B\u005D-~]+$/u.test(scope)),
+  ),
+);
+
 const accessClaimsSchema = Schema.Struct({
   sub: Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(256)),
-  client_id: Schema.String.check(Schema.isMinLength(1)),
-  scope: Schema.String,
+  client_id: Schema.Json,
+  azp: Schema.optional(Schema.Unknown),
+  scope: scopeSchema,
   exp: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThan(0)),
   iat: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
+  cnf: Schema.optional(Schema.Unknown),
 });
 
-export function accessTokenOptions(env: AuthBindings, resource: string) {
-  const settings = authSettings(env);
+export const MCP_SCOPE = "mcp:tools";
 
-  return {
-    jwksUrl: settings.jwksUrl,
-    verifyOptions: {
-      issuer: settings.issuer,
-      audience: resource,
-      algorithms: ["EdDSA", "ES256", "RS256"],
-      typ: "at+jwt",
-      requiredClaims: ["sub", "client_id", "scope", "exp", "iat"],
-    },
-    requiredScopes: ["mcp:tools"],
-  };
-}
+const jwksHttp = FetchHttpClient.layer.pipe(
+  Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
+);
 
-export function shoppingIdentity(issuer: string, payload: JWTPayload) {
-  const claims = Schema.decodeUnknownResult(accessClaimsSchema)(payload);
+export class SigningKeys extends LayerMap.Service<SigningKeys>()("shopping/SigningKeys", {
+  lookup: (url: string) =>
+    Jwks.layerRemote({ url, timeToLive: "5 minutes" }).pipe(Layer.provide(jwksHttp)),
+  idleTimeToLive: "10 minutes",
+}) {}
+
+const signatures = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
+export const validateAccessToken = Effect.fnUntraced(function* (
+  env: AuthBindings,
+  resource: string,
+  token: string,
+) {
+  const { issuer, jwksUrl } = authSettings(env);
+
+  const { claims } = yield* Jwt.verifyWithKeySet(accessClaimsSchema, Redacted.make(token), {
+    issuer,
+    audience: resource,
+    algorithms: ["EdDSA", "ES256", "RS256"],
+    typ: "at+jwt",
+    requiredClaims: ["sub", "exp", "iat"],
+  }).pipe(Effect.provide(SigningKeys.get(jwksUrl)), Effect.provide(signatures));
+
+  const now = yield* Clock.currentTimeMillis;
+
+  // Keep the provider's authorized-party precedence for previously issued tokens.
+  let clientId: unknown = claims.client_id;
+
+  if (claims.azp) {
+    clientId = claims.azp;
+  }
 
   if (
-    !Result.isSuccess(claims) ||
-    claims.success.iat > Math.floor(Date.now() / 1000) + 30 ||
-    payload.cnf !== undefined
+    !Schema.is(clientIdSchema)(clientId) ||
+    claims.iat > Math.floor(now / 1000) + 30 ||
+    claims.cnf !== undefined
   ) {
     return null;
   }
 
   return {
-    props: authIdentity(issuer, claims.success.sub),
-    clientId: claims.success.client_id,
-    expiresAt: claims.success.exp,
-    scope: claims.success.scope.split(" "),
+    props: authIdentity(issuer, claims.sub),
+    clientId,
+    expiresAt: claims.exp,
+    scope: claims.scope.split(" "),
   };
-}
-
-export async function validateAccessToken(env: AuthBindings, resource: string, token: string) {
-  const payload = await verifyBearerToken(token, accessTokenOptions(env, resource));
-
-  return shoppingIdentity(authSettings(env).issuer, payload);
-}
+});

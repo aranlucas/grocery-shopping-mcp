@@ -1,9 +1,9 @@
 import * as Sentry from "@sentry/cloudflare";
-import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
 import { createResourceServerChallenge, metadataResponse } from "@better-auth/oauth-provider";
-import { parseAccessTokenAuthorization } from "better-auth/oauth2";
+import { createInsufficientScopeError, parseAccessTokenAuthorization } from "better-auth/oauth2";
 import { APIError } from "better-call";
-import { Cause, Context, Effect, ErrorReporter, Layer } from "effect";
+import { Cause, Context, Effect, ErrorReporter, Layer, Result } from "effect";
+import { JoseError } from "effect/jose";
 import { McpProtocol, McpServer } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -12,9 +12,10 @@ import { buildServer, SERVER_INFO, SERVER_OPTIONS, type ShoppingRequest } from "
 import { krogerToken } from "./services/kroger-token.js";
 import {
   authSettings,
-  accessTokenOptions,
-  shoppingIdentity,
+  MCP_SCOPE,
   mcpSettings,
+  SigningKeys,
+  validateAccessToken,
 } from "./services/better-auth.js";
 
 class WorkerBindings extends Context.Service<WorkerBindings, AppEnv>()("shopping/WorkerBindings") {}
@@ -28,44 +29,35 @@ const WaitUntil = Context.Reference<BackgroundTask | null>("shopping/WaitUntil",
 const INVALID_ACCESS_TOKEN = "The MCP access token is invalid or expired.";
 const RECONNECT_KROGER = "Sign in again to reconnect Kroger.";
 
-function withInvalidTokenChallenge(response: Response, description: string): Response {
-  const challenge = response.headers.get("WWW-Authenticate");
-
-  if (
-    response.status === 401 &&
-    challenge?.startsWith("Bearer ") &&
-    !challenge.includes('error="')
-  ) {
-    response.headers.set(
-      "WWW-Authenticate",
-      `${challenge}, error="invalid_token", error_description="${description}"`,
-    );
-  }
-
-  return response;
-}
-
-function unauthorized(resource: string, message: string) {
-  const challenge = createResourceServerChallenge(
-    new APIError("UNAUTHORIZED", { message }),
-    resource,
-    { challengeScopes: ["mcp:tools"] },
-  );
+function challengeResponse(error: APIError, resource: string, request: Request) {
+  const challenge = createResourceServerChallenge(error, resource, {
+    challengeScopes: [MCP_SCOPE],
+    request,
+  });
 
   if (!challenge) {
     throw new Error("Unable to build authentication challenge");
   }
 
-  return withInvalidTokenChallenge(
-    Response.json(
-      {
-        jsonrpc: "2.0",
-        error: { code: -32000, message: challenge.message },
-        id: null,
-      },
-      { status: challenge.statusCode, headers: challenge.headers },
-    ),
-    message,
+  return Response.json(
+    {
+      jsonrpc: "2.0",
+      error: { code: -32000, message: challenge.message },
+      id: null,
+    },
+    { status: challenge.statusCode, headers: challenge.headers },
+  );
+}
+
+function invalidToken(resource: string, request: Request, message: string) {
+  return challengeResponse(
+    new APIError("UNAUTHORIZED", {
+      message,
+      error: "invalid_token",
+      error_description: message,
+    }),
+    resource,
+    request,
   );
 }
 
@@ -98,7 +90,7 @@ const discovery = Effect.gen(function* () {
   const response = metadataResponse({
     resource: mcpSettings(env).resource,
     authorization_servers: [settings.issuer],
-    scopes_supported: ["mcp:tools"],
+    scopes_supported: [MCP_SCOPE],
     bearer_methods_supported: ["header"],
   });
 
@@ -107,52 +99,62 @@ const discovery = Effect.gen(function* () {
   return HttpServerResponse.fromWeb(response);
 });
 
-async function authorize(env: AppEnv, request: Request): Promise<ShoppingRequest | Response> {
+const authorize = Effect.fnUntraced(function* (env: AppEnv, request: Request) {
   const resource = env.MCP_RESOURCE_URL;
-  const options = accessTokenOptions(env, resource);
   const authorization = parseAccessTokenAuthorization(request.headers.get("Authorization"));
-  let shopper: ShoppingRequest | undefined;
 
-  const verify = createMcpProtectedRequestHandler(
-    {
-      issuer: options.verifyOptions.issuer,
-      audience: options.verifyOptions.audience,
-      jwksUrl: options.jwksUrl,
-      jwtVerifyOptions: options.verifyOptions,
-      requiredScopes: options.requiredScopes,
-    },
-    async (verifiedRequest, claims) => {
-      const identity = shoppingIdentity(options.verifyOptions.issuer, claims);
+  if (!authorization?.token) {
+    return challengeResponse(
+      new APIError("UNAUTHORIZED", { message: "missing authorization header" }),
+      resource,
+      request,
+    );
+  }
 
-      if (!identity || !authorization?.token) {
-        return unauthorized(resource, INVALID_ACCESS_TOKEN);
-      }
+  if (authorization.scheme !== "Bearer") {
+    return invalidToken(resource, request, INVALID_ACCESS_TOKEN);
+  }
 
-      const token = await krogerToken(env, identity.props.subject);
+  const verified = yield* Effect.result(validateAccessToken(env, resource, authorization.token));
 
-      if (!token) {
-        return unauthorized(resource, RECONNECT_KROGER);
-      }
+  if (Result.isFailure(verified)) {
+    const error = verified.failure;
+    const reason = JoseError.isJoseError(error) ? error.reason : undefined;
 
-      shopper = {
-        props: { id: identity.props.id, ...token },
-        clientId: identity.clientId,
-        signal: verifiedRequest.signal,
-      };
+    if (reason instanceof JoseError.KeySetUnavailable) {
+      return yield* Effect.fail(error);
+    }
 
-      return new Response(null, { status: 204 });
-    },
-  );
+    const message =
+      reason instanceof JoseError.ClaimValidationFailed && reason.reason === "expired"
+        ? "token expired"
+        : INVALID_ACCESS_TOKEN;
 
-  const response = await verify(request);
+    return invalidToken(resource, request, message);
+  }
 
-  return (
-    shopper ??
-    (authorization?.scheme === "Bearer" && authorization.token
-      ? withInvalidTokenChallenge(response, INVALID_ACCESS_TOKEN)
-      : response)
-  );
-}
+  const identity = verified.success;
+
+  if (!identity) {
+    return invalidToken(resource, request, INVALID_ACCESS_TOKEN);
+  }
+
+  if (!identity.scope.includes(MCP_SCOPE)) {
+    return challengeResponse(createInsufficientScopeError([MCP_SCOPE]), resource, request);
+  }
+
+  const token = yield* Effect.promise(() => krogerToken(env, identity.props.subject));
+
+  if (!token) {
+    return invalidToken(resource, request, RECONNECT_KROGER);
+  }
+
+  return {
+    props: { id: identity.props.id, ...token },
+    clientId: identity.clientId,
+    signal: request.signal,
+  } satisfies ShoppingRequest;
+});
 
 const mcp = Effect.gen(function* () {
   const env = yield* WorkerBindings;
@@ -198,7 +200,7 @@ const mcp = Effect.gen(function* () {
     return HttpServerResponse.empty({ status: 404, headers: corsHeaders });
   }
 
-  const shopper = yield* Effect.promise(() => authorize(env, request));
+  const shopper = yield* authorize(env, request);
 
   if (shopper instanceof Response) {
     return HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(shopper), corsHeaders);
@@ -245,7 +247,7 @@ const handle = HttpRouter.toWebHandler(
     HttpRouter.add("*", "/.well-known/oauth-protected-resource", reportFailure(discovery)),
     HttpRouter.add("*", "/.well-known/oauth-protected-resource/mcp", reportFailure(discovery)),
     HttpRouter.add("*", "/mcp", reportFailure(mcp)),
-  ).pipe(Layer.provideMerge(mcpReporter)),
+  ).pipe(Layer.provideMerge(Layer.merge(mcpReporter, SigningKeys.layer))),
   { disableLogger: true, routerConfig: { ignoreTrailingSlash: false, caseSensitive: true } },
 ).handler;
 

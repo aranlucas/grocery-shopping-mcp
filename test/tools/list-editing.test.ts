@@ -1,8 +1,7 @@
 import { Result, Schema } from "effect";
 import { storageError } from "@/errors.js";
-import { env } from "cloudflare:test";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
-import { ensureShoppingSchema } from "@test/d1-schema.js";
+import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
 /**
  * Covers the human-editable list surface: reading lists and their item ids,
  * and update_shopping_list's add / change / remove batch.
@@ -39,7 +38,10 @@ beforeAll(ensureShoppingSchema);
 
 async function setupEdit(items: ShoppingListItem[] = []) {
   const storage = makeStorage();
-  storage.shoppingList = createD1ShoppingStore(env.SHOPPING_DB, crypto.randomUUID()).shoppingList;
+  storage.shoppingList = createD1ShoppingStore(
+    await openTestShoppingDatabase(),
+    crypto.randomUUID(),
+  ).shoppingList;
   const list = await storage.shoppingList.create({ name: "Weekly", items });
   const fixture = makeContext(storage, makeProductService({ "0001111042578": "Whole Milk" }));
   registerShoppingListTools(fixture);

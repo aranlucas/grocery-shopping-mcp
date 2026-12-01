@@ -35,7 +35,6 @@
   },
   "dependencies": {
     "@better-auth/core": "1.7.27",
-    "@better-auth/mcp": "1.7.27",
     "@better-auth/oauth-provider": "1.7.27",
     "@effect/sql-d1": "4.1.7",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
@@ -45,7 +44,6 @@
     "better-call": "2.0.6",
     "drizzle-orm": "1.0.0-rc.6",
     "effect": "^4.1.7",
-    "jose": "^6.2.18",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -70,6 +68,7 @@
     "e2e": "0.24.0",
     "embla-carousel-react": "^8.6.0",
     "husky": "^9.1.7",
+    "jose": "^6.2.18",
     "lint-staged": "^17.6.2",
     "lucide-react": "^1.78.0",
     "oxfmt": "^0.79.0",

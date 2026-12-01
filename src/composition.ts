@@ -2,6 +2,7 @@ import { exports } from "cloudflare:workers";
 import { Effect } from "effect";
 import { McpRegistration } from "./utils/effect-mcp.js";
 
+import { makeShoppingDatabase } from "./db/effect-d1.js";
 import type { AppEnv } from "./env.js";
 import type { WaitUntil } from "./services/kroger/client.js";
 
@@ -44,13 +45,15 @@ export function buildServer(
   { props, clientId, signal }: ShoppingRequest,
   waitUntil?: WaitUntil,
 ) {
-  return Effect.sync(() => {
+  return Effect.gen(function* () {
     const { id: userId } = parseAuthenticatedProps({ props });
     const server = new McpRegistration(props);
     const userDataKv = getUserDataKv(env);
     const clients = createKrogerClients(() => props, userDataKv, signal, waitUntil);
 
-    const shoppingStore = createD1ShoppingStore(env.SHOPPING_DB, userId);
+    const db = yield* makeShoppingDatabase(env.SHOPPING_DB);
+
+    const shoppingStore = createD1ShoppingStore(db, userId);
 
     const { preferredLocation, pantry, equipment, orderHistory, shoppingList } = shoppingStore;
 
@@ -83,7 +86,7 @@ export function buildServer(
       locationClient: clients.locationClient,
       preferredLocation,
     });
-    registerMealPlanTools(server, createD1MealPlanStore(env.SHOPPING_DB, userId));
+    registerMealPlanTools(server, createD1MealPlanStore(db, userId));
     registerOrderTools(server, { orderHistory, preferredLocation });
     registerProductTools(server, {
       productService,

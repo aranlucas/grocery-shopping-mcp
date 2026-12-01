@@ -1,9 +1,9 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import { Effect } from "effect";
 import {
+  batchSelect,
   batchStatement,
-  decodeBatchRows,
-  runD1,
+  runD1Query,
   type ShoppingDatabase,
   type BatchQuery,
 } from "../db/effect-d1.js";
@@ -85,33 +85,33 @@ function listFromRow(row: typeof shoppingLists.$inferSelect): ShoppingList {
 const writeThenRead = <T extends typeof pantryItems | typeof equipmentItems>(
   db: ShoppingDatabase,
   writes: BatchQuery[],
-  read: BatchQuery,
   table: T,
-) =>
-  Effect.map(
-    db.$client.batch([...writes, read].map((query) => batchStatement(db, query))),
-    (results) => decodeBatchRows(table, results.at(-1) ?? []),
+  where: SQL,
+) => {
+  const read = batchSelect(db, table, where);
+
+  return Effect.map(
+    db.$client.batch([...writes.map((query) => batchStatement(db, query)), read.statement]),
+    (results) => read.mapRows(results.at(-1) ?? []),
   );
+};
 
 /** D1-backed shopping records for one authenticated Kroger shopper. */
-export function createD1ShoppingStore(binding: D1Database, userId: string): ShoppingStore {
-  const selectPantry = (db: ShoppingDatabase) =>
-    db.select().from(pantryItems).where(eq(pantryItems.userId, userId));
+export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): ShoppingStore {
+  const pantryOwner = eq(pantryItems.userId, userId);
+  const equipmentOwner = eq(equipmentItems.userId, userId);
 
-  const getPantry = (db: ShoppingDatabase) =>
+  const getPantry = () =>
     Effect.gen(function* () {
-      return toPantryItems(yield* selectPantry(db).all());
+      return toPantryItems(yield* db.select().from(pantryItems).where(pantryOwner).all());
     });
 
-  const selectEquipment = (db: ShoppingDatabase) =>
-    db.select().from(equipmentItems).where(eq(equipmentItems.userId, userId));
-
-  const getEquipment = (db: ShoppingDatabase) =>
+  const getEquipment = () =>
     Effect.gen(function* () {
-      return toEquipmentItems(yield* selectEquipment(db).all());
+      return toEquipmentItems(yield* db.select().from(equipmentItems).where(equipmentOwner).all());
     });
 
-  const addPantry = (db: ShoppingDatabase, entries: InventoryChanges["addPantry"]) =>
+  const addPantry = (entries: InventoryChanges["addPantry"]) =>
     entries.map((item) =>
       db
         .insert(pantryItems)
@@ -133,7 +133,7 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
         }),
     );
 
-  const consumePantry = (db: ShoppingDatabase, items: InventoryChanges["consumePantry"]) =>
+  const consumePantry = (items: InventoryChanges["consumePantry"]) =>
     items.flatMap((item): BatchQuery[] => {
       const owned = and(
         eq(pantryItems.userId, userId),
@@ -153,7 +153,7 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
       ];
     });
 
-  const addEquipment = (db: ShoppingDatabase, entries: InventoryChanges["addEquipment"]) =>
+  const addEquipment = (entries: InventoryChanges["addEquipment"]) =>
     entries.map((item) =>
       db
         .insert(equipmentItems)
@@ -173,25 +173,25 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
         }),
     );
 
-  const removeEquipment = (db: ShoppingDatabase, entries: InventoryChanges["removeEquipment"]) =>
+  const removeEquipment = (entries: InventoryChanges["removeEquipment"]) =>
     entries.map((name) =>
       db
         .delete(equipmentItems)
         .where(and(eq(equipmentItems.userId, userId), eq(equipmentItems.nameKey, nameKey(name)))),
     );
 
-  const getListRow = (db: ShoppingDatabase, listId: string) =>
+  const getListRow = (listId: string) =>
     db
       .select()
       .from(shoppingLists)
       .where(and(eq(shoppingLists.id, listId), eq(shoppingLists.userId, userId)))
       .get();
 
-  const editList = (db: ShoppingDatabase, listId: string, edit: ListEdit) =>
+  const editList = (listId: string, edit: ListEdit) =>
     Effect.gen(function* () {
       for (let attempt = 0; attempt < 5; attempt++) {
         // Each retry must read the version written by the preceding attempt.
-        const row = yield* getListRow(db, listId);
+        const row = yield* getListRow(listId);
 
         if (!row) {
           throw new AppErrorException(notFoundError(`No shopping list ${listId}.`));
@@ -225,7 +225,7 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
       );
     });
 
-  const getOrders = (db: ShoppingDatabase, limit: number) =>
+  const getOrders = (limit: number) =>
     Effect.gen(function* () {
       const rows = yield* db
         .select({ record: orderHistory.record })
@@ -240,31 +240,34 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
 
   return {
     updateInventory: (changes) =>
-      runD1(binding, (db) =>
+      runD1Query(
         Effect.gen(function* () {
           const writes = [
-            ...addPantry(db, changes.addPantry),
-            ...consumePantry(db, changes.consumePantry),
-            ...addEquipment(db, changes.addEquipment),
-            ...removeEquipment(db, changes.removeEquipment),
+            ...addPantry(changes.addPantry),
+            ...consumePantry(changes.consumePantry),
+            ...addEquipment(changes.addEquipment),
+            ...removeEquipment(changes.removeEquipment),
           ];
 
           // D1 commits the changes and reads both snapshots in one transaction.
-          const statements = [...writes, selectPantry(db), selectEquipment(db)];
+          const pantry = batchSelect(db, pantryItems, pantryOwner);
+          const equipment = batchSelect(db, equipmentItems, equipmentOwner);
 
-          const results = yield* db.$client.batch(
-            statements.map((query) => batchStatement(db, query)),
-          );
+          const results = yield* db.$client.batch([
+            ...writes.map((query) => batchStatement(db, query)),
+            pantry.statement,
+            equipment.statement,
+          ]);
 
           return {
-            pantry: toPantryItems(decodeBatchRows(pantryItems, results.at(-2) ?? [])),
-            equipment: toEquipmentItems(decodeBatchRows(equipmentItems, results.at(-1) ?? [])),
+            pantry: toPantryItems(pantry.mapRows(results.at(-2) ?? [])),
+            equipment: toEquipmentItems(equipment.mapRows(results.at(-1) ?? [])),
           };
         }),
       ),
     preferredLocation: {
       get: () =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const row = yield* db
               .select()
@@ -284,7 +287,7 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
           }),
         ),
       set: (location) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             yield* db
               .insert(preferredStores)
@@ -310,26 +313,26 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
           }),
         ),
       delete: () =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             yield* db.delete(preferredStores).where(eq(preferredStores.userId, userId)).run();
           }),
         ),
     },
     pantry: {
-      getAll: () => runD1(binding, getPantry),
+      getAll: () => runD1Query(getPantry()),
       add: (items) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const entries = Array.isArray(items) ? items : [items];
 
-            const writes = addPantry(db, entries);
+            const writes = addPantry(entries);
 
-            return toPantryItems(yield* writeThenRead(db, writes, selectPantry(db), pantryItems));
+            return toPantryItems(yield* writeThenRead(db, writes, pantryItems, pantryOwner));
           }),
         ),
       remove: (names) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const writes = (Array.isArray(names) ? names : [names]).map((name) =>
               db
@@ -337,19 +340,19 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
                 .where(and(eq(pantryItems.userId, userId), eq(pantryItems.nameKey, nameKey(name)))),
             );
 
-            return toPantryItems(yield* writeThenRead(db, writes, selectPantry(db), pantryItems));
+            return toPantryItems(yield* writeThenRead(db, writes, pantryItems, pantryOwner));
           }),
         ),
       consume: (items) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
-            const writes = consumePantry(db, items);
+            const writes = consumePantry(items);
 
-            return toPantryItems(yield* writeThenRead(db, writes, selectPantry(db), pantryItems));
+            return toPantryItems(yield* writeThenRead(db, writes, pantryItems, pantryOwner));
           }),
         ),
       updateQuantity: (productName, quantity) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             yield* db
               .update(pantryItems)
@@ -359,42 +362,42 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
               )
               .run();
 
-            return yield* getPantry(db);
+            return yield* getPantry();
           }),
         ),
       clear: () =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             yield* db.delete(pantryItems).where(eq(pantryItems.userId, userId)).run();
           }),
         ),
     },
     equipment: {
-      getAll: () => runD1(binding, getEquipment),
+      getAll: () => runD1Query(getEquipment()),
       add: (items) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const entries = Array.isArray(items) ? items : [items];
 
-            const writes = addEquipment(db, entries);
+            const writes = addEquipment(entries);
 
             return toEquipmentItems(
-              yield* writeThenRead(db, writes, selectEquipment(db), equipmentItems),
+              yield* writeThenRead(db, writes, equipmentItems, equipmentOwner),
             );
           }),
         ),
       remove: (names) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
-            const writes = removeEquipment(db, Array.isArray(names) ? names : [names]);
+            const writes = removeEquipment(Array.isArray(names) ? names : [names]);
 
             return toEquipmentItems(
-              yield* writeThenRead(db, writes, selectEquipment(db), equipmentItems),
+              yield* writeThenRead(db, writes, equipmentItems, equipmentOwner),
             );
           }),
         ),
       clear: () =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             yield* db.delete(equipmentItems).where(eq(equipmentItems.userId, userId)).run();
           }),
@@ -402,7 +405,7 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
     },
     shoppingList: {
       create: ({ name, items }) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const id = `list_${crypto.randomUUID().replaceAll("-", "")}`;
             const createdAt = new Date().toISOString();
@@ -423,15 +426,15 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
           }),
         ),
       get: (listId) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
-            const row = yield* getListRow(db, listId);
+            const row = yield* getListRow(listId);
 
             return row ? listFromRow(row) : null;
           }),
         ),
       list: () =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             return yield* db
               .select({
@@ -446,27 +449,27 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
               .all();
           }),
         ),
-      edit: (listId, edit) => runD1(binding, (db) => editList(db, listId, edit)),
+      edit: (listId, edit) => runD1Query(editList(listId, edit)),
       addItems: (listId, add) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
-            return (yield* editList(db, listId, { add })).added;
+            return (yield* editList(listId, { add })).added;
           }),
         ),
       updateItem: (listId, itemId, patch: ShoppingListItemPatch) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
-            return (yield* editList(db, listId, { change: [{ itemId, ...patch }] })).changed[0];
+            return (yield* editList(listId, { change: [{ itemId, ...patch }] })).changed[0];
           }),
         ),
       removeItem: (listId, itemId) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
-            yield* editList(db, listId, { remove: [itemId] });
+            yield* editList(listId, { remove: [itemId] });
           }),
         ),
       delete: (listId) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const deleted = yield* db
               .delete(shoppingLists)
@@ -479,10 +482,10 @@ export function createD1ShoppingStore(binding: D1Database, userId: string): Shop
         ),
     },
     orderHistory: {
-      getAll: () => runD1(binding, (db) => getOrders(db, 50)),
-      getRecent: (limit = 10) => runD1(binding, (db) => getOrders(db, limit)),
+      getAll: () => runD1Query(getOrders(50)),
+      getRecent: (limit = 10) => runD1Query(getOrders(limit)),
       add: (order) =>
-        runD1(binding, (db) =>
+        runD1Query(
           Effect.gen(function* () {
             const inserted = yield* db
               .insert(orderHistory)

@@ -13,7 +13,11 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { SELF, env } from "cloudflare:test";
 import { vi } from "vitest";
 import { ensureShoppingSchema } from "@test/d1-schema.js";
-import { fixtureJwks, fixtureToken, seedKrogerConnection } from "@test/better-auth-fixture.js";
+import {
+  fixtureJwksResponse,
+  fixtureToken,
+  seedKrogerConnection,
+} from "@test/better-auth-fixture.js";
 
 type CapturedCartPut = { items: CapturedCartItem[] };
 
@@ -353,7 +357,7 @@ export function installKrogerFetchStub(): KrogerFetchStub {
       const url = new URL(input instanceof Request ? input.url : input);
 
       if (url.href === env.BETTER_AUTH_JWKS_URL) {
-        return Response.json(await fixtureJwks());
+        return fixtureJwksResponse();
       }
 
       if (url.href === "https://api.kroger.com/v1/connect/oauth2/token") {

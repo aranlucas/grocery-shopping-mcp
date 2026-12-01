@@ -1,4 +1,7 @@
 import { applyD1Migrations, env } from "cloudflare:test";
+import { Effect, Exit, Scope } from "effect";
+import { onTestFinished } from "vitest";
+import { makeShoppingDatabase } from "@/db/effect-d1.js";
 
 const migrations = import.meta.glob<string>(
   ["../migrations/*.sql", "../migrations/*/migration.sql"],
@@ -18,5 +21,14 @@ export async function ensureShoppingSchema(): Promise<void> {
           .map((statement) => statement.trim())
           .filter(Boolean),
       })),
+  );
+}
+
+export function openTestShoppingDatabase() {
+  const scope = Scope.makeUnsafe();
+  onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+
+  return Effect.runPromise(
+    makeShoppingDatabase(env.SHOPPING_DB).pipe(Effect.provideService(Scope.Scope, scope)),
   );
 }

@@ -4,7 +4,7 @@ import { authIdentity } from "@/services/better-auth.js";
 
 const signingKey = generateKeyPair("ES256", { extractable: true });
 
-export async function fixtureJwks() {
+async function fixtureJwks() {
   const { publicKey } = await signingKey;
 
   return {
@@ -17,6 +17,13 @@ export async function fixtureJwks() {
       },
     ],
   };
+}
+
+export async function fixtureJwksResponse(url: string = env.BETTER_AUTH_JWKS_URL) {
+  const response = Response.json(await fixtureJwks());
+  Object.defineProperty(response, "url", { value: url });
+
+  return response;
 }
 
 export async function fixtureToken(

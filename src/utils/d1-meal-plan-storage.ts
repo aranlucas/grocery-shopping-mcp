@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
-import { batchStatement, decodeBatchRows, runD1, type ShoppingDatabase } from "../db/effect-d1.js";
+import { batchSelect, batchStatement, runD1Query, type ShoppingDatabase } from "../db/effect-d1.js";
 
 import { mealPlans, shoppingLists } from "../db/schema.js";
 import {
@@ -46,13 +46,13 @@ function changedPlan(): AppErrorException {
 }
 
 /** Shopper-scoped plans, with optimistic edits and one transactional list preparation. */
-export function createD1MealPlanStore(binding: D1Database, userId: string) {
+export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
   const owned = (id: string) => and(eq(mealPlans.id, id), eq(mealPlans.userId, userId));
-  const select = (db: ShoppingDatabase, id: string) => db.select().from(mealPlans).where(owned(id));
+  const select = (id: string) => db.select().from(mealPlans).where(owned(id));
 
-  const get = (db: ShoppingDatabase, id: string) =>
+  const get = (id: string) =>
     Effect.gen(function* () {
-      const row = yield* select(db, id).get();
+      const row = yield* select(id).get();
 
       if (!row) {
         throw new AppErrorException(notFoundError("No meal plan with that ID."));
@@ -62,7 +62,7 @@ export function createD1MealPlanStore(binding: D1Database, userId: string) {
     });
 
   const create = (input: MealPlanDraft) =>
-    runD1(binding, (db) =>
+    runD1Query(
       Effect.gen(function* () {
         const draft = Schema.decodeUnknownSync(mealPlanDraftSchema)(input);
         const id = `plan_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -84,9 +84,9 @@ export function createD1MealPlanStore(binding: D1Database, userId: string) {
     );
 
   const update = (id: string, expectedVersion: number, change: MealPlanChange) =>
-    runD1(binding, (db) =>
+    runD1Query(
       Effect.gen(function* () {
-        const current = yield* get(db, id);
+        const current = yield* get(id);
         requireDraftVersion(current, expectedVersion);
         const draft = applyMealPlanChange(current, change);
 
@@ -114,9 +114,9 @@ export function createD1MealPlanStore(binding: D1Database, userId: string) {
     );
 
   const prepare = (id: string, expectedVersion: number) =>
-    runD1(binding, (db) =>
+    runD1Query(
       Effect.gen(function* () {
-        const current = yield* get(db, id);
+        const current = yield* get(id);
 
         // A lost response or concurrent prepare returns the original durable result.
         if (current.status === "prepared") {
@@ -169,11 +169,15 @@ export function createD1MealPlanStore(binding: D1Database, userId: string) {
             ),
         );
 
-        const [, , rows] = yield* db.$client.batch(
-          [claim, insert, select(db, id)].map((query) => batchStatement(db, query)),
-        );
+        const readPlan = batchSelect(db, mealPlans, owned(id));
 
-        const result = decodeBatchRows(mealPlans, rows)[0];
+        const [, , rows] = yield* db.$client.batch([
+          batchStatement(db, claim),
+          batchStatement(db, insert),
+          readPlan.statement,
+        ]);
+
+        const result = readPlan.mapRows(rows)[0];
 
         if (result?.status !== "prepared") {
           throw changedPlan();
@@ -184,7 +188,7 @@ export function createD1MealPlanStore(binding: D1Database, userId: string) {
     );
 
   const list = () =>
-    runD1(binding, (db) =>
+    runD1Query(
       db
         .select({
           id: mealPlans.id,
@@ -202,7 +206,7 @@ export function createD1MealPlanStore(binding: D1Database, userId: string) {
 
   return {
     create,
-    get: (id: string) => runD1(binding, (db) => get(db, id)),
+    get: (id: string) => runD1Query(get(id)),
     update,
     prepare,
     list,
