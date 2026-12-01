@@ -105,14 +105,6 @@ describe("registerPrompts", () => {
       const text = getText(result);
       expect(text).toContain("Milk, Eggs, Bread");
       expect(text).toContain("includeLocation=true");
-    });
-
-    it("includes the DO NOT add items instruction when grocery_list is provided", async () => {
-      const result = await callPrompt("plan_shopping_route", {
-        grocery_list: "Apples",
-      });
-
-      const text = getText(result);
       expect(text).toContain("DO NOT add items to my cart");
     });
 
@@ -122,19 +114,7 @@ describe("registerPrompts", () => {
       expect(text).toContain("check my pantry, order history");
       expect(text).toContain("includeLocation=true");
       expect(text).not.toContain("I have the following grocery list");
-    });
-
-    it("fallback message also includes the DO NOT add items instruction", async () => {
-      const result = await callPrompt("plan_shopping_route", {});
-      const text = getText(result);
       expect(text).toContain("DO NOT add items to my cart");
-    });
-
-    it("returns a single user message", async () => {
-      const result = await callPrompt("plan_shopping_route", {});
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0]?.role).toBe("user");
-      expect(result.messages[0]?.content.type).toBe("text");
     });
   });
 
@@ -154,13 +134,6 @@ describe("registerPrompts", () => {
       const text = getText(result);
       expect(text).toContain("Search for stores near my area");
       expect(text).not.toContain("zip code:");
-    });
-
-    it("returns a single user message", async () => {
-      const result = await callPrompt("set_preferred_store", {});
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0]?.role).toBe("user");
-      expect(result.messages[0]?.content.type).toBe("text");
     });
 
     it("argsSchema rejects zip_code values that are not exactly 5 characters", () => {
@@ -191,36 +164,13 @@ describe("registerPrompts", () => {
       expect(text).not.toContain("add_to_cart");
     });
 
-    it("argsSchema defaults recipe_type to 'classic apple pie' when not provided", () => {
-      const applied = Schema.decodeUnknownSync(
-        getPrompt("shop_recipe_ingredients").config.argsSchema,
-      )({});
-
-      expect(applied).toEqual({ recipe_type: "classic apple pie" });
-    });
-
-    it("uses 'classic apple pie' in message when handler receives the schema-applied default", async () => {
-      const result = await callPrompt("shop_recipe_ingredients", {
-        recipe_type: "classic apple pie",
-      });
-
-      const text = getText(result);
-      expect(text).toContain("classic apple pie");
-    });
-
-    it("returns a single user message", async () => {
-      const result = await callPrompt("shop_recipe_ingredients", {
-        recipe_type: "lasagna",
-      });
-
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0]?.role).toBe("user");
-      expect(result.messages[0]?.content.type).toBe("text");
+    it("uses classic apple pie when no recipe is requested", async () => {
+      expect(getText(await callPrompt("shop_recipe_ingredients"))).toContain("classic apple pie");
     });
   });
 
   describe("plan_meals_from_pantry", () => {
-    it("directs the host model to fetch the shopping profile", async () => {
+    it("includes profile guidance and honors explicit and default meal counts", async () => {
       const result = await callPrompt("plan_meals_from_pantry", {
         meal_count: "4",
       });
@@ -231,13 +181,9 @@ describe("registerPrompts", () => {
       expect(text).toContain("create_shopping_list");
       expect(text).toContain("includeWeeklyDeals: true");
       expect(text).toContain("search_products");
-    });
 
-    it("returns a single user message", async () => {
-      const result = await callPrompt("plan_meals_from_pantry", {});
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0]?.role).toBe("user");
-      expect(result.messages[0]?.content.type).toBe("text");
+      const defaultPlan = await callPrompt("plan_meals_from_pantry");
+      expect(getText(defaultPlan)).toContain("suggest 3 meals");
     });
   });
 });

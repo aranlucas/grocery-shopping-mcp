@@ -27,7 +27,7 @@ export type TestToolHandler = (
 
 type ToolResult = ConstructorParameters<typeof McpSchema.CallToolResult>[0];
 
-export type RawToolHandler = (args: ToolArguments, context: ToolContext) => Promise<ToolResult>;
+type RawToolHandler = (args: ToolArguments, context: ToolContext) => Promise<ToolResult>;
 
 export type TestToolConfig = ToolConfig<Schema.ConstraintDecoder<unknown>>;
 
@@ -36,17 +36,9 @@ export function wrapV2ToolHandler(
   handler: RawToolHandler,
   config: ToolConfig<Schema.ConstraintDecoder<ToolArguments>>,
 ): TestToolHandler {
-  const invoke = wrapRawV2ToolHandler(handler);
-
   return async (args, requestContext) => {
     const parsed = Schema.decodeUnknownSync(config.inputSchema)(args);
 
-    return invoke(parsed, requestContext);
+    return parseTestToolResult(await handler(parsed, testToolContext(requestContext)));
   };
-}
-
-/** Explicit escape hatch for tests of a callback outside the MCP input boundary. */
-export function wrapRawV2ToolHandler(handler: RawToolHandler): TestToolHandler {
-  return async (args, requestContext) =>
-    parseTestToolResult(await handler(args, testToolContext(requestContext)));
 }

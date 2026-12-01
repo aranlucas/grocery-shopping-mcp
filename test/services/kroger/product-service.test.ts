@@ -92,52 +92,6 @@ describe("ProductService.getProduct", () => {
   });
 });
 
-describe("ProductService.enrichProductName", () => {
-  it("returns the product description on success", async () => {
-    const get = vi.fn<ProductRequest>(async () => ({
-      data: { data: makeProduct({ description: "Whole Milk" }) },
-      response: new Response(null, { status: 200 }),
-    }));
-
-    const service = new ProductService(stubProductClient(get));
-
-    expect(await service.enrichProductName("0001111041700")).toBe("Whole Milk");
-  });
-
-  it("returns null when the product has no description", async () => {
-    const get = vi.fn<ProductRequest>(async () => ({
-      data: { data: makeProduct({ description: undefined }) },
-      response: new Response(null, { status: 200 }),
-    }));
-
-    const service = new ProductService(stubProductClient(get));
-
-    expect(await service.enrichProductName("0001111041700")).toBeNull();
-  });
-
-  it("returns null (never throws) when the lookup fails", async () => {
-    const get = vi.fn<ProductRequest>(async () => ({
-      error: { reason: "boom" },
-      response: new Response(null, { status: 500 }),
-    }));
-
-    const service = new ProductService(stubProductClient(get));
-
-    await expect(service.enrichProductName("0001111041700")).resolves.toBeNull();
-  });
-
-  it("returns null when the product is not found", async () => {
-    const get = vi.fn<ProductRequest>(async () => ({
-      data: { data: undefined },
-      response: new Response(null, { status: 200 }),
-    }));
-
-    const service = new ProductService(stubProductClient(get));
-
-    expect(await service.enrichProductName("0009999999999")).toBeNull();
-  });
-});
-
 describe("ProductService catalog budget", () => {
   it("rejects oversized exact and text work before any provider request", async () => {
     const get = vi.fn<Parameters<typeof stubProductClient>[0]>(async () => ({

@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import type { Progress, ToolContext } from "@/utils/effect-mcp.js";
-import { Shopper, type Props } from "@/utils/request-identity.js";
 
 type ProgressNotification = { method: "notifications/progress"; params: Progress };
 
@@ -18,16 +17,4 @@ export function testToolContext(customization?: RequestCustomization): ToolConte
         await customization?.notify?.({ method: "notifications/progress", params });
       }),
   };
-}
-
-export function authenticatedRequest<T>(
-  operation: (context: ToolContext) => Promise<T>,
-  props?: Props,
-  customization?: RequestCustomization,
-): Promise<T> {
-  return Effect.runPromise(
-    Effect.promise(() => operation(testToolContext(customization))).pipe(
-      Effect.provideService(Shopper, props ?? null),
-    ),
-  );
 }

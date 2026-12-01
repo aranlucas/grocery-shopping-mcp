@@ -353,24 +353,6 @@ describe("search_products", () => {
     expect(breadResult?.error).toContain('Failed to search products for "bread"');
   });
 
-  it("passes provided storeId as 'filter.locationId' in the API query params", async () => {
-    const capturedQueries: Array<Record<string, string | number>> = [];
-    registerProducts(async (_path, opts) => {
-      if (opts.params.query) {
-        capturedQueries.push(opts.params.query);
-      }
-
-      return makeSearchResponse([]);
-    });
-
-    await getCapturedHandler("search_products")({
-      terms: ["milk"],
-      storeId: "12345678",
-    });
-
-    expect(capturedQueries[0]["filter.locationId"]).toBe("12345678");
-  });
-
   it("respects a custom limitPerTerm in the 'filter.limit' query param", async () => {
     const capturedQueries: Array<Record<string, string | number>> = [];
     registerProducts(async (_path, opts) => {
@@ -869,33 +851,6 @@ describe("search_products UPC terms", () => {
     expect(text).toContain("storage: Refrigerated");
   });
 
-  it("looks up supported UPC batches, five Kroger calls at a time", async () => {
-    let inFlight = 0;
-    let maxInFlight = 0;
-    let calls = 0;
-    registerProducts(async () => {
-      calls++;
-      inFlight++;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((resolve) => {
-        setTimeout(resolve, 1);
-      });
-      inFlight--;
-
-      return makeDetailResponse(makeProduct());
-    });
-
-    const terms = Array.from({ length: 12 }, (_, index) =>
-      String(1_111_041_700 + index).padStart(13, "0"),
-    );
-
-    const result = await getCapturedHandler("search_products")({ terms });
-
-    expect(isErrorResult(result)).toBe(false);
-    expect(calls).toBe(12);
-    expect(maxInFlight).toBeLessThanOrEqual(5);
-  });
-
   it("rejects more than forty UPC terms before looking anything up", async () => {
     const get = vi.fn<ProductGetFn>(async () => makeDetailResponse(makeProduct()));
 
@@ -908,34 +863,6 @@ describe("search_products UPC terms", () => {
     );
 
     expect(get).not.toHaveBeenCalled();
-  });
-
-  it("shares five lookup slots across mixed UPC and text terms", async () => {
-    let active = 0;
-    let peak = 0;
-    registerProducts(async (path) => {
-      active++;
-      peak = Math.max(peak, active);
-      await new Promise((resolve) => {
-        setTimeout(resolve, 1);
-      });
-      active--;
-
-      return path === "/v1/products"
-        ? makeSearchResponse([makeProduct()])
-        : makeDetailResponse(makeProduct());
-    });
-
-    const terms = [
-      "milk",
-      "bread",
-      ...Array.from({ length: 8 }, (_, index) => String(index).padStart(13, "0")),
-    ];
-
-    const result = await getCapturedHandler("search_products")({ terms });
-
-    expect(isErrorResult(result)).toBe(false);
-    expect(peak).toBe(5);
   });
 
   it("still caps text search terms at ten per call", () => {

@@ -10,7 +10,6 @@ import type { ProductSearchResult } from "../services/kroger/search.js";
 import { toProductData } from "../services/kroger/product-data.js";
 import type {
   EquipmentItem,
-  OrderRecord,
   PantryItem,
   PreferredLocation,
   ShoppingListItem,
@@ -55,36 +54,6 @@ export function formatPantryListCompact(items: PantryItem[]): string {
   }
 
   return items.map((item, index) => `${index + 1}. ${formatPantryItemCompact(item)}`).join("\n");
-}
-
-export function formatOrderRecordCompact(order: OrderRecord): string {
-  const parts: string[] = [];
-
-  const lastIdPart = order.orderId.split("-").pop();
-  const shortId = lastIdPart?.length ? lastIdPart : order.orderId;
-  parts.push(`#${shortId}`);
-
-  const date = new Date(order.placedAt).toLocaleDateString();
-  parts.push(date);
-
-  const itemsSummary = `${order.totalItems} items${order.estimatedTotal ? ` $${order.estimatedTotal.toFixed(2)}` : ""}`;
-  parts.push(itemsSummary);
-
-  if (order.locationId) {
-    parts.push(order.locationId);
-  }
-
-  return parts.join(" | ");
-}
-
-export function formatOrderHistoryCompact(orders: OrderRecord[]): string {
-  if (orders.length === 0) {
-    return "No orders.";
-  }
-
-  return orders
-    .map((order, index) => `${index + 1}. ${formatOrderRecordCompact(order)}`)
-    .join("\n");
 }
 
 export function formatEquipmentItemCompact(item: EquipmentItem): string {
@@ -138,16 +107,6 @@ export function formatShoppingListItemCompact(item: ShoppingListItem): string {
   }
 
   return parts.join(" | ");
-}
-
-export function formatShoppingListCompact(items: ShoppingListItem[]): string {
-  if (items.length === 0) {
-    return "Shopping list empty.";
-  }
-
-  return items
-    .map((item, index) => `${index + 1}. ${formatShoppingListItemCompact(item)}`)
-    .join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -223,10 +182,6 @@ export function formatProductLine(product: ProductData, options: ProductLineOpti
   }
 
   return `- ${parts.join(" | ")}`;
-}
-
-export function formatProductDetails(product: ProductData): string {
-  return formatProductLine(product, { includeLocation: true }).slice(2);
 }
 
 export function formatProductSearchMarkdown(

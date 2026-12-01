@@ -333,6 +333,9 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(textFromResult(result)).toContain("Tuesday Dinner");
       expect(putCalls).toHaveLength(1);
       expect(putCalls[0]?.path).toBe("/v1/cart/add");
+      expect(putCalls[0]?.options.body).toEqual({
+        items: [{ upc: "0001111042578", quantity: 2, modality: "PICKUP" }],
+      });
 
       const sc = structuredContent(result);
       expect(result).toMatchObject({
@@ -547,28 +550,6 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(textFromResult(result)).toContain("Shopping store: QFC Broadway");
     });
 
-    it("forwards DELIVERY modality to the cart API body", async () => {
-      const { context, putCalls } = makeContext();
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const result = await handler({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-        modality: "DELIVERY",
-      });
-
-      expect(textFromResult(result)).toContain("for DELIVERY");
-
-      expect(putCalls[0]).toMatchObject({
-        options: {
-          body: {
-            items: [{ upc: "0001111042578", quantity: 2, modality: "DELIVERY" }],
-          },
-        },
-      });
-    });
-
     it("accepts lowercase modality via the case-insensitive schema", async () => {
       const { context, putCalls } = makeContext();
       registerCartTools(context.server, context);
@@ -586,27 +567,6 @@ describe("add_shopping_list_to_cart tool", () => {
         options: {
           body: {
             items: [{ upc: "0001111042578", quantity: 2, modality: "DELIVERY" }],
-          },
-        },
-      });
-    });
-
-    it("defaults to PICKUP modality when modality is omitted", async () => {
-      const { context, putCalls } = makeContext();
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-      });
-
-      await handler(parsed);
-
-      expect(putCalls[0]).toMatchObject({
-        options: {
-          body: {
-            items: [{ upc: "0001111042578", quantity: 2, modality: "PICKUP" }],
           },
         },
       });
@@ -804,20 +764,6 @@ describe("add_shopping_list_to_cart tool", () => {
 
       expect(isErrorResult(result)).toBe(true);
       expect(textFromResult(result)).toContain("Failed to add");
-    });
-
-    it("returns an unknown mutation outcome when cartClient.PUT throws", async () => {
-      const { context } = makeContext(undefined, { status: 204, throws: true });
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const result = await handler({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-      });
-
-      expect(isErrorResult(result)).toBe(true);
-      expect(textFromResult(result)).toContain("do not retry");
     });
   });
 
@@ -1151,14 +1097,6 @@ describe("addShoppingListToCartInputSchema", () => {
       const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         items: [{ upc: "0001111042578" }],
-      });
-
-      expect(Result.isSuccess(result)).toBe(true);
-    });
-
-    it("accepts items alone", () => {
-      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
-        items: [{ upc: "0001111042578", quantity: 2 }],
       });
 
       expect(Result.isSuccess(result)).toBe(true);

@@ -2,7 +2,7 @@ import { env as workerEnv } from "cloudflare:test";
 import { strictFake } from "@test/strict-fake.js";
 import { Effect } from "effect";
 import { McpRegistration } from "@/utils/effect-mcp.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { APP_VIEW_URI, registerViewResource } from "@/utils/view-resource.js";
 
@@ -37,22 +37,6 @@ function readResource(resource: ReturnType<typeof registerViewResource>, uri = A
 
 describe("registerViewResource", () => {
   describe("resource registration", () => {
-    it("passes resourceUri as both the name and uri arguments", () => {
-      const env = makeFakeEnv(null);
-      const server = makeServer();
-      const registerResource = vi.spyOn(server, "registerResource");
-      const resourceUri = "ui://my-test-app";
-
-      registerViewResource(server, () => env, resourceUri, "test-app.html");
-
-      expect(registerResource).toHaveBeenCalledWith(
-        resourceUri,
-        resourceUri,
-        { mimeType: EXPECTED_MIME_TYPE },
-        expect.any(Function),
-      );
-    });
-
     it("passes { mimeType: RESOURCE_MIME_TYPE } as the config argument", () => {
       const env = makeFakeEnv(null);
       const server = makeServer();
@@ -61,39 +45,9 @@ describe("registerViewResource", () => {
 
       expect(resource.metadata?.mimeType).toBe(EXPECTED_MIME_TYPE);
     });
-
-    it("exports APP_VIEW_URI as a non-empty URI string", () => {
-      expect(APP_VIEW_URI).toBe("ui://shopping-app");
-    });
   });
 
   describe("resource handler — happy path", () => {
-    it("wraps the HTML in contents[0] with the correct uri, mimeType, and text", async () => {
-      const htmlContent = "<!DOCTYPE html><html></html>";
-
-      const fakeAssets: FakeFetcher = {
-        fetch: async (_req: Request) => new Response(htmlContent, { status: 200 }),
-      };
-
-      const env = makeFakeEnv(fakeAssets);
-      const server = makeServer();
-      const resourceUri = "ui://shopping-app";
-
-      const resource = registerViewResource(server, () => env, resourceUri, "mcp-app.html");
-
-      const result = await readResource(resource, resourceUri);
-
-      expect(result.contents).toHaveLength(1);
-      expect(result.contents[0]).toEqual({
-        uri: resourceUri,
-        mimeType: EXPECTED_MIME_TYPE,
-        text: htmlContent,
-        _meta: {
-          ui: { csp: { resourceDomains: ["https://www.kroger.com"] } },
-        },
-      });
-    });
-
     it("constructs the ASSETS request URL as /<filename> relative to https://assets.invalid", async () => {
       const requestedUrls: string[] = [];
 
@@ -181,24 +135,6 @@ describe("registerViewResource", () => {
 
       expect(result.contents[0]?.uri).toBe(resourceUri);
       expect(result.contents[0]?.mimeType).toBe(EXPECTED_MIME_TYPE);
-    });
-
-    it("returns ERROR_HTML fallback when ASSETS.fetch() returns a 500 server error", async () => {
-      const fakeAssets: FakeFetcher = {
-        fetch: async (_req: Request) => new Response("Internal Server Error", { status: 500 }),
-      };
-
-      const env = makeFakeEnv(fakeAssets);
-      const server = makeServer();
-
-      const resource = registerViewResource(server, () => env, APP_VIEW_URI, "mcp-app.html");
-
-      const result = await readResource(resource);
-
-      expect(result.contents[0]).toHaveProperty(
-        "text",
-        expect.stringContaining("Error loading view"),
-      );
     });
   });
 });

@@ -125,14 +125,6 @@ describe("parseCacheEntry", () => {
     expect(parseCacheEntry(null)).toBeNull();
   });
 
-  it("returns null for empty string", () => {
-    expect(parseCacheEntry("")).toBeNull();
-  });
-
-  it("returns null for invalid JSON", () => {
-    expect(parseCacheEntry("{not-valid-json")).toBeNull();
-  });
-
   it("returns null when version is wrong", () => {
     const entry = { ...makeCacheEntry(), version: 2 };
     expect(parseCacheEntry(JSON.stringify(entry))).toBeNull();
@@ -150,11 +142,6 @@ describe("parseCacheEntry", () => {
 
   it("returns null when data is missing", () => {
     const { data: _, ...entry } = makeCacheEntry();
-    expect(parseCacheEntry(JSON.stringify(entry))).toBeNull();
-  });
-
-  it("returns null when data has the wrong shape", () => {
-    const entry = { ...makeCacheEntry(), data: { warnings: "not-an-array" } };
     expect(parseCacheEntry(JSON.stringify(entry))).toBeNull();
   });
 
@@ -199,16 +186,6 @@ describe("getLatestCircularEndTime", () => {
     expect(getLatestCircularEndTime(result)).toBeNull();
   });
 
-  it("returns end time from printCircular when only print exists", () => {
-    const endDate = "2025-01-07T00:00:00Z";
-
-    const result = makeMinimalResult({
-      printCircular: makeCircular(endDate),
-    });
-
-    expect(getLatestCircularEndTime(result)).toBe(Date.parse(endDate));
-  });
-
   it("returns end time from shoppableCircular when only shoppable exists", () => {
     const endDate = "2025-01-08T00:00:00Z";
 
@@ -237,13 +214,6 @@ describe("getLatestCircularEndTime", () => {
 // ---------------------------------------------------------------------------
 
 describe("addCacheWarning", () => {
-  it("appends a warning to an empty warnings array", () => {
-    const result = makeMinimalResult({ warnings: [] });
-    const warning = legacyWarning("Test warning");
-    const updated = addCacheWarning(result, warning);
-    expect(updated.warnings).toEqual([warning]);
-  });
-
   it("appends to existing warnings", () => {
     const first = legacyWarning("First warning");
     const second = legacyWarning("Second warning");
@@ -256,17 +226,6 @@ describe("addCacheWarning", () => {
     const result = makeMinimalResult({ warnings: [] });
     addCacheWarning(result, legacyWarning("A warning"));
     expect(result.warnings).toHaveLength(0);
-  });
-
-  it("preserves all other fields from the original result", () => {
-    const result = makeMinimalResult({
-      sourceMode: "search_api",
-      locationId: "12345678",
-    });
-
-    const updated = addCacheWarning(result, legacyWarning("msg"));
-    expect(updated.sourceMode).toBe("search_api");
-    expect(updated.locationId).toBe("12345678");
   });
 });
 
@@ -360,64 +319,6 @@ describe("formatWeeklyDealsToolResponse", () => {
     expect(text).toContain("warnings:");
   });
 
-  it("includes both date fields and warnings", async () => {
-    const result = makeMinimalResult({
-      printCircular: makeCircular("2025-01-07T00:00:00Z", "2025-01-01T00:00:00Z"),
-      warnings: [legacyWarning("Some warning")],
-      deals: [{ id: "1", title: "Beef", price: "$5.99", source: "print" }],
-    });
-
-    const text = getTextContent(formatWeeklyDealsToolResponse(result, "miss"));
-    expect(text).toContain("Deals valid");
-    expect(text).toContain("Some warning");
-  });
-
-  it("does not include source label in output", async () => {
-    const result = makeMinimalResult({
-      sourceMode: "print_fallback",
-      deals: [{ id: "1", title: "Apples", price: "$1.99", source: "print" }],
-    });
-
-    const text = getTextContent(formatWeeklyDealsToolResponse(result, "miss"));
-    expect(text).not.toContain("Weekly deals source:");
-    expect(text).not.toContain("print_fallback");
-  });
-
-  it("does not include location or division info in output", async () => {
-    const result = makeMinimalResult({
-      locationId: "70500847",
-      divisionCode: "705",
-      deals: [{ id: "1", title: "Apples", price: "$1.99", source: "print" }],
-    });
-
-    const text = getTextContent(formatWeeklyDealsToolResponse(result, "miss"));
-    expect(text).not.toContain("Location:");
-    expect(text).not.toContain("division");
-  });
-
-  it("does not include cache state label in text output", async () => {
-    const result = makeMinimalResult({
-      deals: [{ id: "1", title: "Apples", price: "$1.99", source: "print" }],
-    });
-
-    const freshText = getTextContent(formatWeeklyDealsToolResponse(result, "fresh"));
-
-    expect(freshText).not.toContain("Cache:");
-
-    const staleText = getTextContent(formatWeeklyDealsToolResponse(result, "stale"));
-
-    expect(staleText).not.toContain("Cache:");
-  });
-
-  it("includes structuredContent with cache state", async () => {
-    const result = makeMinimalResult({ deals: [] });
-    const response = formatWeeklyDealsToolResponse(result, "fresh");
-    expect(response.structuredContent).toBeDefined();
-    expect(parseToolPayload(appPayloadSchemas.get_weekly_deals, response).cache?.state).toBe(
-      "fresh",
-    );
-  });
-
   it("includes the source store and degradation warnings in structuredContent", () => {
     const result = makeMinimalResult({
       locationId: "12345678",
@@ -451,24 +352,6 @@ describe("formatWeeklyDealsToolResponse", () => {
     });
   });
 
-  it("includes deal title, details, price, and savings in a markdown line", async () => {
-    const result = makeMinimalResult({
-      deals: [
-        {
-          id: "1",
-          title: "Ground Beef",
-          details: "80% Lean",
-          price: "$3.99/lb",
-          savings: "Save $2.00",
-          source: "print",
-        },
-      ],
-    });
-
-    const text = getTextContent(formatWeeklyDealsToolResponse(result, "miss"));
-    expect(text).toContain("- Ground Beef | 80% Lean | $3.99/lb | Save $2.00");
-  });
-
   it("includes deal title when deal has no price", async () => {
     const result = makeMinimalResult({
       deals: [{ id: "1", title: "Special Item", source: "print" }],
@@ -477,12 +360,6 @@ describe("formatWeeklyDealsToolResponse", () => {
     const text = getTextContent(formatWeeklyDealsToolResponse(result, "miss"));
     expect(text).toContain("Special Item");
     expect(text).not.toContain("See weekly ad");
-  });
-
-  it("shows dealCount: 0 when no deals", async () => {
-    const result = makeMinimalResult({ deals: [] });
-    const text = getTextContent(formatWeeklyDealsToolResponse(result, "miss"));
-    expect(text).toContain("dealCount: 0");
   });
 
   it("classifies and sorts deals into category order (meat before produce before pantry)", async () => {

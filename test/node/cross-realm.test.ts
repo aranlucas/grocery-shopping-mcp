@@ -6,8 +6,6 @@ import { fromApiResponse } from "@/utils/result.js";
 
 type ForeignFactory = () => Promise<{ data: number; response: Response }>;
 
-type ManualSuccess = { value: number };
-
 describe("API response dispatch contracts", () => {
   it("invokes a cross-realm function rather than treating it as a Promise", async () => {
     const context = createContext({ Response });
@@ -27,15 +25,5 @@ describe("API response dispatch contracts", () => {
     const result = await fromApiResponse(factory, "cross-realm fixture");
     expect(Result.isSuccess(result)).toBe(true);
     expect(Result.getOrThrow(result)).toBe(42);
-  });
-
-  it("keeps successful missing data unchanged, including manually selected generic types", async () => {
-    const result = await fromApiResponse<ManualSuccess>(
-      Promise.resolve({ response: new Response(null, { status: 204 }) }),
-      "no content",
-    );
-
-    expect(Result.isSuccess(result)).toBe(true);
-    expect(Result.getOrThrow(result)).toBeUndefined();
   });
 });

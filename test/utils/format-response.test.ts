@@ -6,39 +6,27 @@ import type { ProductSearchResult } from "@/services/kroger/search.js";
 import type { ProductData } from "@/app-results.js";
 import type {
   EquipmentItem,
-  OrderRecord,
   PantryItem,
   PreferredLocation,
   ShoppingListItem,
 } from "@/domain/shopping.js";
 
 import { apiError } from "@/errors.js";
-import { toProductData } from "@/services/kroger/product-data.js";
 
 import {
   formatEquipmentItemCompact,
   formatEquipmentListCompact,
-  formatOrderHistoryCompact,
-  formatOrderRecordCompact,
   formatPantryItemCompact,
   formatPantryListCompact,
   formatPreferredLocationCompact,
-  formatProductDetails,
   formatProductLine,
   formatProductSearchMarkdown,
-  formatShoppingListCompact,
   formatShoppingListItemCompact,
   formatStoreDetailMarkdown,
   formatStoreLineMarkdown,
   formatStoreListMarkdown,
   formatWeeklyDealsMarkdown,
 } from "@/utils/format-response.js";
-
-// Note: formatLocation*, formatWeeklyDeal(s)/(Compact) (list variants),
-// formatPantryItem/formatPantryList, formatOrderRecord/
-// formatOrderHistory, formatEquipmentItem/formatEquipmentList,
-// formatShoppingList/formatShoppingListItem, and formatPreferredLocation were
-// removed as dead code (zero call sites in src/).
 
 type Product = ProductComponents["schemas"]["products.productModel"];
 
@@ -173,86 +161,6 @@ describe("formatPantryListCompact", () => {
   });
 });
 
-// ----- Order Record Compact -----
-
-describe("formatOrderRecordCompact", () => {
-  it("formats order with shortened ID, date, item count, total, and location", () => {
-    const order: OrderRecord = {
-      orderId: "abc-123-def",
-      items: [],
-      totalItems: 5,
-      estimatedTotal: 25.0,
-      placedAt: "2025-01-20T14:00:00Z",
-      locationId: "70500847",
-    };
-
-    const result = formatOrderRecordCompact(order);
-    expect(result).toContain("#def");
-    expect(result).toContain("5 items");
-    expect(result).toContain("$25.00");
-    expect(result).toContain("70500847");
-  });
-
-  it("omits dollar amount from summary when estimatedTotal is absent", () => {
-    const order: OrderRecord = {
-      orderId: "abc-123-def",
-      items: [],
-      totalItems: 3,
-      placedAt: "2025-01-20T14:00:00Z",
-      locationId: "70500847",
-    };
-
-    const result = formatOrderRecordCompact(order);
-    expect(result).toContain("3 items");
-    expect(result).not.toContain("$");
-    expect(result).toContain("70500847");
-  });
-
-  it("omits location segment when locationId is absent", () => {
-    const order: OrderRecord = {
-      orderId: "abc-123-def",
-      items: [],
-      totalItems: 2,
-      estimatedTotal: 10.0,
-      placedAt: "2025-01-20T14:00:00Z",
-    };
-
-    const result = formatOrderRecordCompact(order);
-    expect(result).toContain("#def");
-    expect(result).toContain("2 items $10.00");
-    // Without locationId there are only 3 pipe-separated segments
-    const parts = result.split(" | ");
-    expect(parts).toHaveLength(3);
-  });
-});
-
-// ----- Order History Compact -----
-
-describe("formatOrderHistoryCompact", () => {
-  it("returns empty message for no orders", () => {
-    expect(formatOrderHistoryCompact([])).toBe("No orders.");
-  });
-
-  it("formats non-empty order list as numbered items", () => {
-    const orders: OrderRecord[] = [
-      {
-        orderId: "abc-123-def",
-        items: [],
-        totalItems: 5,
-        estimatedTotal: 25.0,
-        placedAt: "2025-01-20T14:00:00Z",
-        locationId: "70500847",
-      },
-    ];
-
-    const result = formatOrderHistoryCompact(orders);
-    expect(result).toMatch(/^1\. /);
-    expect(result).toContain("#def");
-    expect(result).toContain("5 items $25.00");
-    expect(result).toContain("70500847");
-  });
-});
-
 // ----- Equipment Item Compact -----
 
 describe("formatEquipmentItemCompact", () => {
@@ -341,25 +249,6 @@ describe("formatShoppingListItemCompact", () => {
   });
 });
 
-// ----- Shopping List Compact -----
-
-describe("formatShoppingListCompact", () => {
-  it("returns empty message for empty list", () => {
-    expect(formatShoppingListCompact([])).toBe("Shopping list empty.");
-  });
-
-  it("formats non-empty list as numbered items", () => {
-    const items: ShoppingListItem[] = [
-      { productName: "Bread", quantity: 1 },
-      { productName: "Milk", quantity: 2 },
-    ];
-
-    const result = formatShoppingListCompact(items);
-    expect(result).toContain("1. Bread x1");
-    expect(result).toContain("2. Milk x2");
-  });
-});
-
 // ----- Markdown formatters (model-facing content) -----
 
 function productData(overrides: Partial<ProductData> = {}): ProductData {
@@ -382,31 +271,6 @@ describe("formatProductLine", () => {
     expect(line).toBe(
       "- upc=0001111041700 | Kroger 2% Reduced Fat Milk | Kroger | 1 gal | $2.99 (was $3.49) | pickup: yes",
     );
-  });
-
-  it("includes aisle and shelf details when location output is requested", () => {
-    const line = formatProductLine(
-      productData({
-        aisle: {
-          description: "AISLE 3",
-          number: "3",
-          sequenceNumber: "7",
-          bayNumber: "35",
-          side: "L",
-          shelfNumber: "4",
-          shelfPositionInBay: "2",
-        },
-      }),
-      { includeLocation: true },
-    );
-
-    expect(line).toContain("location: AISLE 3");
-    expect(line).not.toContain("location: AISLE 3 3");
-    expect(line).toContain("route sequence: 7");
-    expect(line).toContain("bay: 35");
-    expect(line).toContain("side: L");
-    expect(line).toContain("shelf: 4");
-    expect(line).toContain("shelf position: 2");
   });
 
   it("omits the 'was' price when there is no promo", () => {
@@ -445,26 +309,6 @@ describe("formatProductSearchMarkdown", () => {
     expect(text).not.toContain("location:");
   });
 
-  it("passes the location opt-in through to product lines", () => {
-    const text = formatProductSearchMarkdown(
-      [
-        {
-          requestId: "term_0",
-          term: "milk",
-          products: [
-            makeProduct({
-              aisleLocations: [{ description: "Dairy", number: "21" }],
-            }),
-          ],
-          status: "success",
-        },
-      ],
-      { includeLocation: true },
-    );
-
-    expect(text).toContain("location: Dairy 21");
-  });
-
   it("preserves an empty successful result", () => {
     const text = formatProductSearchMarkdown([
       {
@@ -491,64 +335,6 @@ describe("formatProductSearchMarkdown", () => {
 
     expect(text).toContain("Kroger search failed for this term.");
     expect(text).toContain("Unavailable");
-  });
-
-  it("reminds the model to preserve UPCs", () => {
-    const text = formatProductSearchMarkdown([
-      {
-        requestId: "term_0",
-        term: "milk",
-        products: [makeProduct()],
-        status: "success",
-      },
-    ]);
-
-    expect(text).toContain("pass these UPCs to create_shopping_list");
-  });
-});
-
-describe("formatProductDetails", () => {
-  it("does not present zero promo as free or invent a missing regular price", () => {
-    const zeroPromo = toProductData(makeProduct({ items: [{ price: { regular: 4, promo: 0 } }] }));
-
-    expect(formatProductDetails(zeroPromo)).toContain("$4");
-    expect(formatProductDetails(zeroPromo)).not.toContain("$0");
-
-    const text = formatProductDetails(
-      toProductData(makeProduct({ items: [{ price: { promo: 3 } }] })),
-    );
-
-    expect(text).toContain("$3");
-    expect(text).not.toContain("undefined");
-  });
-  it("includes upc, description, brand, variant lines, and aisle", () => {
-    const text = formatProductDetails(toProductData(makeProduct(), true));
-    expect(text).toContain("upc=0001111041700");
-    expect(text).toContain("Kroger 2% Reduced Fat Milk");
-    expect(text).toContain("| Kroger |");
-    expect(text).toContain("1 gal");
-    expect(text).toContain("$2.99 (was $3.49)");
-    expect(text).toContain("pickup: yes");
-    expect(text).toContain("location: Dairy 21");
-  });
-
-  it("does not mention images", () => {
-    const text = formatProductDetails(
-      toProductData(
-        makeProduct({
-          images: [
-            {
-              perspective: "front",
-              default: true,
-              sizes: [{ id: "a", url: "http://x" }],
-            },
-          ],
-        }),
-      ),
-    );
-
-    expect(text).not.toContain("images");
-    expect(text).not.toContain("http://x");
   });
 });
 
@@ -615,13 +401,6 @@ describe("formatWeeklyDealsMarkdown", () => {
 
     expect(text).toContain("Deals valid 2026-06-25 to 2026-07-01. dealCount: 1");
     expect(text).toContain("- Ground Beef | 80% Lean | $3.99/lb | Save $2.00");
-  });
-
-  it("falls back to a bare dealCount header when dates are missing", () => {
-    const text = formatWeeklyDealsMarkdown([{ title: "Bananas", category: "Produce" }]);
-
-    expect(text).toContain("dealCount: 1");
-    expect(text).not.toContain("Deals valid");
   });
 
   it("includes warnings when present", () => {
