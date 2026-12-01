@@ -1,12 +1,12 @@
-import { McpServer } from "@modelcontextprotocol/server";
-import type { McpAuthContext } from "agents/mcp/server";
+import { testToolContext } from "@test/authenticated-request.js";
+import { Effect } from "effect";
 import { vi } from "vitest";
-import { z } from "zod";
-import { authenticatedRequest } from "@test/authenticated-request.js";
+import { McpRegistration } from "@/utils/effect-mcp.js";
+import { Shopper, type Props } from "@/utils/request-identity.js";
 import {
-  type TestToolHandler,
-  type TestToolConfig,
   parseTestToolResult,
+  type TestToolConfig,
+  type TestToolHandler,
 } from "@test/v2-tool-handler.js";
 
 export type CapturedTool = {
@@ -15,31 +15,22 @@ export type CapturedTool = {
   handler: TestToolHandler;
 };
 
-export function capturingServer(tools: CapturedTool[], auth: () => McpAuthContext | undefined) {
-  const server = new McpServer({
-    name: "registered-tool-test",
-    version: "1.0.0",
-  });
+type AuthContext = { props: Props };
 
+export function capturingServer(tools: CapturedTool[], auth: () => AuthContext | undefined) {
+  const server = new McpRegistration();
   const register = server.registerTool.bind(server);
-  vi.spyOn(server, "registerTool").mockImplementation((name, config, handler) => {
-    const registered = register(name, config, handler);
+  vi.spyOn(server, "registerTool").mockImplementation((name, config, program) => {
+    const registered = register(name, config, program);
 
-    if (!(registered.inputSchema instanceof z.ZodObject)) {
-      throw new TypeError(`Tool ${name} needs its real Zod schema`);
-    }
-
-    const registration = { ...config, inputSchema: registered.inputSchema };
     tools.push({
       name,
-      config: registration,
+      config: { ...config, inputSchema: registered.inputSchema },
       handler: async (args, context) => {
-        const parsed = await registration.inputSchema.parseAsync(args);
-
-        const result = await authenticatedRequest(
-          (requestContext) => Promise.resolve(handler(parsed, requestContext)),
-          auth(),
-          context,
+        const result = await Effect.runPromise(
+          registered
+            .executor(args, testToolContext(context))
+            .pipe(Effect.provideService(Shopper, auth()?.props ?? null)),
         );
 
         return parseTestToolResult(result);

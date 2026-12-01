@@ -1,9 +1,10 @@
-import { z } from "zod/v4";
+import { Schema } from "effect";
 
 /** Reject the legacy shared fallback even on grants issued before this check. */
 export function isVerifiedShopperId(value: unknown): value is string {
-  return z
-    .string()
-    .refine((id) => id.trim().length > 0 && id !== "unknown" && id === id.trim())
-    .safeParse(value).success;
+  return Schema.is(
+    Schema.String.check(
+      Schema.makeFilter((id) => id.trim().length > 0 && id !== "unknown" && id === id.trim()),
+    ),
+  )(value);
 }

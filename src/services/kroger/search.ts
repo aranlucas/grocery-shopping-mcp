@@ -1,3 +1,4 @@
+import { Result } from "effect";
 /**
  * Kroger product search, shared by the product search tool, the
  * `search_products` MCP App payload, and `shop_for_items`. Those three need the
@@ -103,23 +104,18 @@ export async function searchProductsForTerms(
       }
     }
 
-    return apiResult
-      .map((data) => {
-        const products = (data?.data ?? []).filter((product) => Boolean(product.upc?.trim()));
+    return Result.match(apiResult, {
+      onSuccess: (data) => ({
+        ...request,
+        status: "success" as const,
+        products: (data?.data ?? []).filter((product) => Boolean(product.upc?.trim())),
+      }),
+      onFailure: (error) => {
+        logProductSearchError(request.term, error);
 
-        return Object.assign(
-          {
-            status: "success" as const,
-            products,
-          },
-          request,
-        );
-      })
-      .orTee((error) => logProductSearchError(request.term, error))
-      .match(
-        (result) => result,
-        (error) => ({ ...request, status: "failed" as const, error }),
-      );
+        return { ...request, status: "failed" as const, error };
+      },
+    });
   });
 
   for (const result of results) {

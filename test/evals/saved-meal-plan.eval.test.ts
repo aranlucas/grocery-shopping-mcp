@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import type { Client } from "@modelcontextprotocol/client";
 import { reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +15,7 @@ import {
 function planOf(result: ToolCallResult): MealPlan {
   expect(result.isError).not.toBe(true);
 
-  return appPayloadSchemas.meal_plan.parse(result.structuredContent).plan;
+  return Schema.decodeUnknownSync(appPayloadSchemas.meal_plan)(result.structuredContent).plan;
 }
 
 describe("saved dinner plan to reviewed cart (real MCP wire, fixture Kroger)", () => {
@@ -107,8 +108,9 @@ describe("saved dinner plan to reviewed cart (real MCP wire, fixture Kroger)", (
       arguments: { terms: ["milk"], storeId: edited.storeId },
     });
 
-    const product = appPayloadSchemas.search_products.parse(search.structuredContent).results[0]
-      .products[0];
+    const product = Schema.decodeUnknownSync(appPayloadSchemas.search_products)(
+      search.structuredContent,
+    ).results[0].products[0];
 
     expect(product.upc).toBe("0001111041700");
 
@@ -149,7 +151,9 @@ describe("saved dinner plan to reviewed cart (real MCP wire, fixture Kroger)", (
       },
     });
     const lists = await client.callTool({ name: "get_shopping_list", arguments: {} });
-    expect(appPayloadSchemas.shopping_lists.parse(lists.structuredContent).lists).toHaveLength(1);
+    expect(
+      Schema.decodeUnknownSync(appPayloadSchemas.shopping_lists)(lists.structuredContent).lists,
+    ).toHaveLength(1);
     expect(stub.cartPuts).toEqual([]);
 
     // Changing the preferred store cannot silently change this reviewed plan.

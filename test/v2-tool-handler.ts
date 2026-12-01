@@ -1,25 +1,16 @@
-import { authenticatedRequest, type RequestCustomization } from "@test/authenticated-request.js";
-import {
-  specTypeSchemas,
-  type CallToolRequestParams,
-  type McpServer,
-  type ServerContext,
-} from "@modelcontextprotocol/server";
-import type { z } from "zod";
+import { testToolContext, type RequestCustomization } from "@test/authenticated-request.js";
+import { Schema } from "effect";
+import { McpSchema } from "effect/ai";
+import type { ToolContext, ToolConfig } from "@/utils/effect-mcp.js";
 
-/** Use the SDK's own wire validator and keep the convenience fields used by tests. */
-// Test handlers are a raw SDK boundary; the native CallToolResult schema validates their output before it reaches consumers.
+/** Decode the wire shape and expose the text convenience property for tool tests. */
 export function parseTestToolResult(value: unknown) {
-  const parsed = specTypeSchemas.CallToolResult["~standard"].validate(value);
-
-  if (parsed.issues) {
-    throw new TypeError("Invalid MCP tool response");
-  }
-
-  const result = parsed.value;
+  const result = Schema.decodeUnknownSync(McpSchema.CallToolResult)(value);
 
   return {
-    ...result,
+    _meta: result._meta,
+    content: result.content,
+    structuredContent: result.structuredContent,
     text: result.content.find((item) => item.type === "text")?.text ?? "",
     isError: result.isError ?? false,
   };
@@ -27,33 +18,28 @@ export function parseTestToolResult(value: unknown) {
 
 export type TestToolResult = ReturnType<typeof parseTestToolResult>;
 
-export type ToolArguments = NonNullable<CallToolRequestParams["arguments"]>;
+export type ToolArguments = typeof McpSchema.CallTool.payloadSchema.Type.arguments;
 
 export type TestToolHandler = (
   args: ToolArguments,
   requestContext?: RequestCustomization,
 ) => Promise<TestToolResult>;
 
-export type RawToolHandler = (
-  args: ToolArguments,
-  requestContext?: ServerContext,
-) => ReturnType<ReturnType<McpServer["registerTool"]>["executor"]>;
+type ToolResult = ConstructorParameters<typeof McpSchema.CallToolResult>[0];
 
-export type TestToolConfig = Omit<Parameters<McpServer["registerTool"]>[1], "inputSchema"> & {
-  inputSchema: z.ZodObject<Record<string, z.ZodType>>;
-};
+export type RawToolHandler = (args: ToolArguments, context: ToolContext) => Promise<ToolResult>;
 
-/**
- * Applies the registered input contract before invoking the callback, as MCP does.
- */
+export type TestToolConfig = ToolConfig<Schema.ConstraintDecoder<unknown>>;
+
+/** Applies the input contract before invoking a raw callback. */
 export function wrapV2ToolHandler(
   handler: RawToolHandler,
-  config: TestToolConfig,
+  config: ToolConfig<Schema.ConstraintDecoder<ToolArguments>>,
 ): TestToolHandler {
   const invoke = wrapRawV2ToolHandler(handler);
 
   return async (args, requestContext) => {
-    const parsed = await config.inputSchema.parseAsync(args);
+    const parsed = Schema.decodeUnknownSync(config.inputSchema)(args);
 
     return invoke(parsed, requestContext);
   };
@@ -61,13 +47,6 @@ export function wrapV2ToolHandler(
 
 /** Explicit escape hatch for tests of a callback outside the MCP input boundary. */
 export function wrapRawV2ToolHandler(handler: RawToolHandler): TestToolHandler {
-  return async (args, requestContext) => {
-    const result = await authenticatedRequest(
-      (context) => handler(args, context),
-      undefined,
-      requestContext,
-    );
-
-    return parseTestToolResult(result);
-  };
+  return async (args, requestContext) =>
+    parseTestToolResult(await handler(args, testToolContext(requestContext)));
 }

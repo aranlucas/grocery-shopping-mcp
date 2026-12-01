@@ -1,3 +1,4 @@
+import { cartClient as makeCartClient } from "@test/kroger-clients.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ShoppingStore } from "@/utils/shopping-store.js";
@@ -261,6 +262,15 @@ describe("storage-backed tools", () => {
 
     const ctx = makeCartContext(storage, 204);
 
+    const putCalls: Request[] = [];
+    ctx.cartClient = makeCartClient(async (request) => {
+      if (request.method === "PUT") {
+        putCalls.push(request);
+      }
+
+      return new Response(null, { status: 204 });
+    });
+
     registerShoppingListTools(ctx);
     registerCartTools(ctx);
     const createHandler = getCapturedHandler("create_shopping_list");
@@ -272,19 +282,6 @@ describe("storage-backed tools", () => {
     });
 
     const listId = parseToolPayload(appPayloadSchemas.create_shopping_list, createResult).listId;
-
-    const putCalls: Request[] = [];
-    ctx.cartClient.use({
-      onRequest: ({ request }): Response | undefined => {
-        if (request.method !== "PUT") {
-          return undefined;
-        }
-
-        putCalls.push(request);
-
-        return new Response(null, { status: 204 });
-      },
-    });
 
     const first = await addHandler({ listId });
     expect(first.isError).toBe(false);

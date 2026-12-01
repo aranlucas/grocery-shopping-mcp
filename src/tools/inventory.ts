@@ -1,7 +1,7 @@
-import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/server";
-import { ResultAsync } from "neverthrow";
-import * as z from "zod/v4";
+import { CoercedNumber } from "../utils/schema.js";
+import { registerEffectAppTool, registerEffectTool } from "../utils/effect-mcp.js";
+import type { McpRegistration } from "../utils/effect-mcp.js";
+import { Schema, Effect, Result } from "effect";
 
 import type { EquipmentItem, PantryItem } from "../domain/shopping.js";
 import type {
@@ -20,7 +20,6 @@ import {
 } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
 import { safeStorage } from "../utils/result.js";
-import { toMcpError } from "../utils/mcp-result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { classifyExpiry } from "../services/expiry.js";
 import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
@@ -32,71 +31,83 @@ import {
   computeRestockSuggestions,
 } from "../services/order-insights.js";
 
-const pantryAddSchema = z.object({
-  name: z.string().trim().min(1).max(200).describe("Item name, e.g. 'Eggs'"),
-  quantity: z.coerce.number().min(1).max(999).optional().default(1),
-  expiresAt: z.string().optional().describe("ISO expiry date, if known"),
+const pantryAddSchema = Schema.Struct({
+  name: Schema.Trim.check(Schema.isMinLength(1))
+    .check(Schema.isMaxLength(200))
+    .pipe(Schema.annotateEncoded({ description: "Item name, e.g. 'Eggs'" })),
+  quantity: CoercedNumber.check(Schema.isGreaterThanOrEqualTo(1))
+    .check(Schema.isLessThanOrEqualTo(999))
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 1))),
+  expiresAt: Schema.optional(Schema.String).pipe(
+    Schema.annotateEncoded({ description: "ISO expiry date, if known" }),
+  ),
 });
 
-const pantryRemoveSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-  quantity: z.coerce
-    .number()
-    .min(1)
-    .max(999)
-    .optional()
-    .describe("Amount used up; omit to remove the item entirely"),
+const pantryRemoveSchema = Schema.Struct({
+  name: Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
+  quantity: Schema.optional(
+    CoercedNumber.check(Schema.isGreaterThanOrEqualTo(1)).check(Schema.isLessThanOrEqualTo(999)),
+  ).pipe(
+    Schema.annotateEncoded({ description: "Amount used up; omit to remove the item entirely" }),
+  ),
 });
 
-const equipmentAddSchema = z.object({
-  name: z.string().trim().min(1).max(200).describe("Equipment name, e.g. 'Dutch oven'"),
-  category: z.string().max(100).optional().describe("e.g. 'Baking'"),
+const equipmentAddSchema = Schema.Struct({
+  name: Schema.Trim.check(Schema.isMinLength(1))
+    .check(Schema.isMaxLength(200))
+    .pipe(Schema.annotateEncoded({ description: "Equipment name, e.g. 'Dutch oven'" })),
+  category: Schema.optional(Schema.String.check(Schema.isMaxLength(100))).pipe(
+    Schema.annotateEncoded({ description: "e.g. 'Baking'" }),
+  ),
 });
 
-export const updateInventoryInputSchema = z
-  .object({
-    pantry: z
-      .object({
-        add: z
-          .array(pantryAddSchema)
-          .min(1)
-          .max(MAX_INVENTORY_BATCH)
-          .optional()
-          .describe("Food bought or found; increases quantity"),
-        remove: z
-          .array(pantryRemoveSchema)
-          .min(1)
-          .max(MAX_INVENTORY_BATCH)
-          .optional()
-          .describe(
+export const updateInventoryInputSchema = Schema.Struct({
+  pantry: Schema.optional(
+    Schema.Struct({
+      add: Schema.optional(
+        Schema.mutable(Schema.Array(pantryAddSchema))
+          .check(Schema.isMinLength(1))
+          .check(Schema.isMaxLength(MAX_INVENTORY_BATCH)),
+      ).pipe(Schema.annotateEncoded({ description: "Food bought or found; increases quantity" })),
+      remove: Schema.optional(
+        Schema.mutable(Schema.Array(pantryRemoveSchema))
+          .check(Schema.isMinLength(1))
+          .check(Schema.isMaxLength(MAX_INVENTORY_BATCH)),
+      ).pipe(
+        Schema.annotateEncoded({
+          description:
             'Food used up or thrown out; decreases quantity ("used 6 eggs" is remove Eggs quantity 6)',
-          ),
-      })
-      .optional()
-      .describe("Food on hand. Names match case-insensitively."),
-    equipment: z
-      .object({
-        add: z.array(equipmentAddSchema).min(1).max(MAX_INVENTORY_BATCH).optional(),
-        remove: z
-          .array(z.string().trim().min(1).max(200))
-          .min(1)
-          .max(MAX_INVENTORY_BATCH)
-          .optional()
-          .describe("Equipment names to remove"),
-      })
-      .optional()
-      .describe("Kitchen tools and appliances"),
-  })
-  .refine(
+        }),
+      ),
+    }),
+  ).pipe(Schema.annotateEncoded({ description: "Food on hand. Names match case-insensitively." })),
+  equipment: Schema.optional(
+    Schema.Struct({
+      add: Schema.optional(
+        Schema.mutable(Schema.Array(equipmentAddSchema))
+          .check(Schema.isMinLength(1))
+          .check(Schema.isMaxLength(MAX_INVENTORY_BATCH)),
+      ),
+      remove: Schema.optional(
+        Schema.mutable(
+          Schema.Array(Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200))),
+        )
+          .check(Schema.isMinLength(1))
+          .check(Schema.isMaxLength(MAX_INVENTORY_BATCH)),
+      ).pipe(Schema.annotateEncoded({ description: "Equipment names to remove" })),
+    }),
+  ).pipe(Schema.annotateEncoded({ description: "Kitchen tools and appliances" })),
+}).check(
+  Schema.makeFilter(
     (input) =>
       Boolean(
         input.pantry?.add ??
         input.pantry?.remove ??
         input.equipment?.add ??
         input.equipment?.remove,
-      ),
-    { message: "Pass pantry and/or equipment with add or remove items." },
-  );
+      ) || "Pass pantry and/or equipment with add or remove items.",
+  ),
+);
 
 function pantryResponse(text: string, items: PantryItem[], actionDetail: string) {
   return {
@@ -128,7 +139,7 @@ export type InventoryToolDependencies = {
 };
 
 export function registerInventoryTools(
-  server: McpServer,
+  server: McpRegistration,
   {
     updateInventory,
     loadWeeklyDeals,
@@ -138,7 +149,7 @@ export function registerInventoryTools(
     preferredLocation,
   }: InventoryToolDependencies,
 ): void {
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "update_inventory",
     {
@@ -154,69 +165,73 @@ export function registerInventoryTools(
       },
       inputSchema: updateInventoryInputSchema,
     },
-    async ({ pantry: pantryChanges, equipment: equipmentChanges }) => {
-      getProps();
-      const now = new Date().toISOString();
+    ({ pantry: pantryChanges, equipment: equipmentChanges }) =>
+      Effect.gen(function* () {
+        yield* getProps;
+        const now = new Date().toISOString();
 
-      const addPantry = (pantryChanges?.add ?? []).map(({ name, quantity, expiresAt }) => ({
-        productName: name,
-        quantity,
-        expiresAt,
-        addedAt: now,
-      }));
+        const addPantry = (pantryChanges?.add ?? []).map(({ name, quantity, expiresAt }) => ({
+          productName: name,
+          quantity,
+          expiresAt,
+          addedAt: now,
+        }));
 
-      const consumePantry = pantryChanges?.remove ?? [];
+        const consumePantry = pantryChanges?.remove ?? [];
 
-      const addEquipment = (equipmentChanges?.add ?? []).map(({ name, category }) => ({
-        equipmentName: name,
-        category,
-        addedAt: now,
-      }));
+        const addEquipment = (equipmentChanges?.add ?? []).map(({ name, category }) => ({
+          equipmentName: name,
+          category,
+          addedAt: now,
+        }));
 
-      const removeEquipment = equipmentChanges?.remove ?? [];
+        const removeEquipment = equipmentChanges?.remove ?? [];
 
-      const updated = await safeStorage(
-        () => updateInventory({ addPantry, consumePantry, addEquipment, removeEquipment }),
-        "update inventory",
-      );
+        const updated = yield* Effect.promise(() =>
+          safeStorage(
+            () => updateInventory({ addPantry, consumePantry, addEquipment, removeEquipment }),
+            "update inventory",
+          ),
+        );
 
-      if (updated.isErr()) {
-        return toMcpError(updated.error);
-      }
+        if (Result.isFailure(updated)) {
+          return yield* Effect.fail(updated.failure);
+        }
 
-      const summary = [
-        addPantry.length && `Added ${addPantry.length} pantry item(s).`,
-        consumePantry.length && `Used or removed ${consumePantry.length} pantry item(s).`,
-        addEquipment.length && `Added ${addEquipment.length} equipment item(s).`,
-        removeEquipment.length && `Removed ${removeEquipment.length} equipment item(s).`,
-      ].filter(Boolean);
+        const summary = [
+          addPantry.length && `Added ${addPantry.length} pantry item(s).`,
+          consumePantry.length && `Used or removed ${consumePantry.length} pantry item(s).`,
+          addEquipment.length && `Added ${addEquipment.length} equipment item(s).`,
+          removeEquipment.length && `Removed ${removeEquipment.length} equipment item(s).`,
+        ].filter(Boolean);
 
-      const pantryItems =
-        addPantry.length || consumePantry.length ? updated.value.pantry : undefined;
+        const pantryItems =
+          addPantry.length || consumePantry.length ? updated.success.pantry : undefined;
 
-      const equipmentItems =
-        addEquipment.length || removeEquipment.length ? updated.value.equipment : undefined;
+        const equipmentItems =
+          addEquipment.length || removeEquipment.length ? updated.success.equipment : undefined;
 
-      const sections = [summary.join(" ")];
+        const sections = [summary.join(" ")];
 
-      if (pantryItems) {
-        sections.push(`Pantry now:\n${formatPantryListCompact(pantryItems)}`);
-      }
+        if (pantryItems) {
+          sections.push(`Pantry now:\n${formatPantryListCompact(pantryItems)}`);
+        }
 
-      if (equipmentItems) {
-        sections.push(`Equipment now:\n${formatEquipmentListCompact(equipmentItems)}`);
-      }
+        if (equipmentItems) {
+          sections.push(`Equipment now:\n${formatEquipmentListCompact(equipmentItems)}`);
+        }
 
-      const text = sections.join("\n\n");
-      const actionDetail = summary.join(" ");
+        const text = sections.join("\n\n");
+        const actionDetail = summary.join(" ");
 
-      return pantryItems
-        ? pantryResponse(text, pantryItems, actionDetail)
-        : equipmentResponse(text, equipmentItems ?? [], actionDetail);
-    },
+        return pantryItems
+          ? pantryResponse(text, pantryItems, actionDetail)
+          : equipmentResponse(text, equipmentItems ?? [], actionDetail);
+      }),
   );
 
-  server.registerTool(
+  registerEffectTool(
+    server,
     "get_shopping_profile",
     {
       title: "Get Shopping Profile",
@@ -228,140 +243,146 @@ export function registerInventoryTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: z.object({
+      inputSchema: Schema.Struct({
         includeWeeklyDeals: coercedBooleanSchema
-          .optional()
-          .default(false)
-          .describe("Also include up to 10 of this week's deals"),
-        storeId: storeIdSchema
-          .optional()
-          .describe("Store for weekly deals; defaults to the preferred store"),
+          .pipe(Schema.withDecodingDefaultType(Effect.succeed(false)))
+          .pipe(
+            Schema.annotateEncoded({ description: "Also include up to 10 of this week's deals" }),
+          ),
+        storeId: Schema.optional(storeIdSchema).pipe(
+          Schema.annotateEncoded({
+            description: "Store for weekly deals; defaults to the preferred store",
+          }),
+        ),
       }),
     },
-    async ({ includeWeeklyDeals, storeId }) => {
-      getProps();
+    ({ includeWeeklyDeals, storeId }) =>
+      Effect.gen(function* () {
+        yield* getProps;
 
-      const [profileResult, weeklyDeals] = await Promise.all([
-        ResultAsync.combine([
-          safeStorage(() => preferredLocation.get(), "fetch preferred store"),
-          safeStorage(() => pantry.getAll(), "fetch pantry"),
-          safeStorage(() => equipment.getAll(), "fetch equipment"),
-          safeStorage(() => orderHistory.getRecent(50), "fetch order history"),
-        ]),
-        includeWeeklyDeals
-          ? getMealPlanningDeals(loadWeeklyDeals, storeId)
-          : Promise.resolve(undefined),
-      ]);
-
-      if (profileResult.isErr()) {
-        return toMcpError(profileResult.error);
-      }
-
-      const [preferredStore, pantryItems, equipmentItems, recentOrders] = profileResult.value;
-
-      const now = Date.now();
-
-      const pantryView = pantryItems
-        .map((item) => {
-          const expiry = classifyExpiry(item.expiresAt, now);
-
-          return {
-            name: item.productName,
-            quantity: item.quantity,
-            expiresAt: item.expiresAt,
-            expiry: expiry.status,
-            daysUntil: "daysUntil" in expiry ? expiry.daysUntil : undefined,
-          };
-        })
-        .toSorted(
-          (a, b) =>
-            (a.daysUntil ?? Number.POSITIVE_INFINITY) - (b.daysUntil ?? Number.POSITIVE_INFINITY),
+        const [profileResult, weeklyDeals] = yield* Effect.promise(() =>
+          Promise.all([
+            Promise.all([
+              safeStorage(() => preferredLocation.get(), "fetch preferred store"),
+              safeStorage(() => pantry.getAll(), "fetch pantry"),
+              safeStorage(() => equipment.getAll(), "fetch equipment"),
+              safeStorage(() => orderHistory.getRecent(50), "fetch order history"),
+            ]).then(Result.all),
+            includeWeeklyDeals
+              ? getMealPlanningDeals(loadWeeklyDeals, storeId)
+              : Promise.resolve(undefined),
+          ]),
         );
 
-      const frequentItems = computeFrequentlyPurchasedItems(recentOrders, 10);
-      const restockSuggestions = computeRestockSuggestions(recentOrders);
+        if (Result.isFailure(profileResult)) {
+          return yield* Effect.fail(profileResult.failure);
+        }
 
-      const parts: string[] = [
-        `Preferred store: ${
-          preferredStore
-            ? formatPreferredLocationCompact(preferredStore)
-            : "none set; use search_stores + set_preferred_store"
-        }`,
-        "",
-        "Pantry:",
-      ];
+        const [preferredStore, pantryItems, equipmentItems, recentOrders] = profileResult.success;
 
-      if (pantryView.length === 0) {
-        parts.push("- empty");
-      }
+        const now = Date.now();
 
-      for (const item of pantryView) {
-        const note =
-          item.expiry === "expired"
-            ? ` (expired ${String(item.expiresAt)})`
-            : item.expiry === "today"
-              ? " (expires today)"
-              : item.expiresAt
-                ? ` (expires ${item.expiresAt}${item.expiry === "soon" ? ", use soon" : ""})`
-                : "";
+        const pantryView = pantryItems
+          .map((item) => {
+            const expiry = classifyExpiry(item.expiresAt, now);
 
-        parts.push(`- ${item.name} x${item.quantity}${note}`);
-      }
+            return {
+              name: item.productName,
+              quantity: item.quantity,
+              expiresAt: item.expiresAt,
+              expiry: expiry.status,
+              daysUntil: "daysUntil" in expiry ? expiry.daysUntil : undefined,
+            };
+          })
+          .toSorted(
+            (a, b) =>
+              (a.daysUntil ?? Number.POSITIVE_INFINITY) - (b.daysUntil ?? Number.POSITIVE_INFINITY),
+          );
 
-      parts.push("", "Kitchen equipment:");
+        const frequentItems = computeFrequentlyPurchasedItems(recentOrders, 10);
+        const restockSuggestions = computeRestockSuggestions(recentOrders);
 
-      if (equipmentItems.length === 0) {
-        parts.push("- none");
-      }
+        const parts: string[] = [
+          `Preferred store: ${
+            preferredStore
+              ? formatPreferredLocationCompact(preferredStore)
+              : "none set; use search_stores + set_preferred_store"
+          }`,
+          "",
+          "Pantry:",
+        ];
 
-      for (const item of equipmentItems) {
-        parts.push(`- ${item.equipmentName}${item.category ? ` (${item.category})` : ""}`);
-      }
+        if (pantryView.length === 0) {
+          parts.push("- empty");
+        }
 
-      parts.push("", "Frequently purchased:");
+        for (const item of pantryView) {
+          const note =
+            item.expiry === "expired"
+              ? ` (expired ${String(item.expiresAt)})`
+              : item.expiry === "today"
+                ? " (expires today)"
+                : item.expiresAt
+                  ? ` (expires ${item.expiresAt}${item.expiry === "soon" ? ", use soon" : ""})`
+                  : "";
 
-      if (frequentItems.length === 0) {
-        parts.push("- no order history yet");
-      }
+          parts.push(`- ${item.name} x${item.quantity}${note}`);
+        }
 
-      for (const { name, count } of frequentItems) {
-        parts.push(`- ${name} (ordered ${count}x)`);
-      }
+        parts.push("", "Kitchen equipment:");
 
-      parts.push("", "Due to restock:");
+        if (equipmentItems.length === 0) {
+          parts.push("- none");
+        }
 
-      if (restockSuggestions.length === 0) {
-        parts.push("- nothing due");
-      }
+        for (const item of equipmentItems) {
+          parts.push(`- ${item.equipmentName}${item.category ? ` (${item.category})` : ""}`);
+        }
 
-      for (const { name, daysSinceLast, medianIntervalDays } of restockSuggestions) {
-        parts.push(
-          `- ${name} (last bought ${daysSinceLast}d ago, usually every ~${medianIntervalDays}d)`,
-        );
-      }
+        parts.push("", "Frequently purchased:");
 
-      if (weeklyDeals) {
-        parts.push(weeklyDeals);
-      }
+        if (frequentItems.length === 0) {
+          parts.push("- no order history yet");
+        }
 
-      return {
-        content: [{ type: "text" as const, text: parts.join("\n") }],
-        structuredContent: {
-          preferredStore: preferredStore ?? null,
-          pantry: pantryView.map((item) => ({
-            name: item.name,
-            quantity: item.quantity,
-            expiresAt: item.expiresAt,
-            expiry: item.expiry,
-          })),
-          equipment: equipmentItems.map((item) => ({
-            name: item.equipmentName,
-            category: item.category,
-          })),
-          frequentlyPurchased: frequentItems,
-          restock: restockSuggestions,
-        },
-      };
-    },
+        for (const { name, count } of frequentItems) {
+          parts.push(`- ${name} (ordered ${count}x)`);
+        }
+
+        parts.push("", "Due to restock:");
+
+        if (restockSuggestions.length === 0) {
+          parts.push("- nothing due");
+        }
+
+        for (const { name, daysSinceLast, medianIntervalDays } of restockSuggestions) {
+          parts.push(
+            `- ${name} (last bought ${daysSinceLast}d ago, usually every ~${medianIntervalDays}d)`,
+          );
+        }
+
+        if (weeklyDeals) {
+          parts.push(weeklyDeals);
+        }
+
+        return {
+          content: [{ type: "text" as const, text: parts.join("\n") }],
+          structuredContent: {
+            preferredStore: preferredStore ?? null,
+            pantry: pantryView.map((item) => ({
+              name: item.name,
+              quantity: item.quantity,
+              expiresAt: item.expiresAt,
+              expiry: item.expiry,
+            })),
+            equipment: equipmentItems.map((item) => ({
+              name: item.equipmentName,
+              category: item.category,
+            })),
+            frequentlyPurchased: frequentItems,
+            restock: restockSuggestions,
+          },
+        };
+      }),
   );
 }

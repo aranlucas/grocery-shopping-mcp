@@ -1,5 +1,6 @@
+import { toolJsonSchema } from "@/utils/schema.js";
+import { Result, Schema } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { z } from "zod";
 
 import type { PreferredLocation } from "@/domain/shopping.js";
 import type { PreferredLocationStore } from "@/utils/shopping-store.js";
@@ -86,9 +87,13 @@ describe("location storage-backed tools", () => {
 
     const config = tool.config;
 
-    expect(config.inputSchema.safeParse({}).success).toBe(false);
-    expect(config.inputSchema.safeParse({ zipCode: "98122" }).success).toBe(true);
-    expect(config.inputSchema.parse({ zipCode: "98122" }).limit).toBe(5);
+    expect(Result.isSuccess(Schema.decodeUnknownResult(config.inputSchema)({}))).toBe(false);
+    expect(
+      Result.isSuccess(Schema.decodeUnknownResult(config.inputSchema)({ zipCode: "98122" })),
+    ).toBe(true);
+    expect(Schema.decodeUnknownSync(config.inputSchema)({ zipCode: "98122" })).toMatchObject({
+      limit: 5,
+    });
   });
 
   it("publishes a strict schema and rejects ZIP aliases", () => {
@@ -96,13 +101,21 @@ describe("location storage-backed tools", () => {
     registerLocation(context);
     const { inputSchema } = getCapturedTool("search_stores").config;
 
-    expect(z.toJSONSchema(inputSchema, { io: "input" })).toMatchObject({
+    expect(toolJsonSchema(inputSchema)).toMatchObject({
       additionalProperties: false,
     });
 
     for (const key of ["zip", "zipCodeNear", "zipCodeNearv", "postalCode"]) {
-      expect.soft(inputSchema.safeParse({ [key]: "98122" }).success).toBe(false);
-      expect.soft(inputSchema.safeParse({ zipCode: "98122", [key]: "98122" }).success).toBe(false);
+      expect
+        .soft(Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({ [key]: "98122" })))
+        .toBe(false);
+      expect
+        .soft(
+          Result.isSuccess(
+            Schema.decodeUnknownResult(inputSchema)({ zipCode: "98122", [key]: "98122" }),
+          ),
+        )
+        .toBe(false);
     }
   });
 

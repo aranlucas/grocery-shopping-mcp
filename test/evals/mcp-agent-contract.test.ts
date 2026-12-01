@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { capturingServer, type CapturedTool } from "@test/capturing-server.js";
 import { makeContext } from "@test/tools/tool-test-harness.js";
 import { z } from "zod";
@@ -222,60 +223,80 @@ describe("MCP agent contract", () => {
     const searchProducts = toolByName(tools, "search_products");
     const createShoppingList = toolByName(tools, "create_shopping_list");
 
-    expect(searchProducts.config.inputSchema?.safeParse({}).success).toBe(false);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: ["0001111041700"],
-      }).success,
+      Result.isSuccess(Schema.decodeUnknownResult(searchProducts.config.inputSchema)({})),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: ["0001111041700"],
+        }),
+      ),
     ).toBe(true);
 
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: Array.from({ length: 10 }, (_, i) => `term-${i}`),
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: Array.from({ length: 10 }, (_, i) => `term-${i}`),
+        }),
+      ),
     ).toBe(true);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: Array.from({ length: 11 }, (_, i) => `term-${i}`),
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: Array.from({ length: 11 }, (_, i) => `term-${i}`),
+        }),
+      ),
     ).toBe(false);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: ["milk"],
-        providers: ["kroger"],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: ["milk"],
+          providers: ["kroger"],
+        }),
+      ),
     ).toBe(false);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: ["milk"],
-        stores: { kroger: "70500847" },
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: ["milk"],
+          stores: { kroger: "70500847" },
+        }),
+      ),
     ).toBe(false);
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Empty",
-        items: [],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Empty",
+          items: [],
+        }),
+      ),
     ).toBe(false);
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Dinner",
-        items: [{ upc: "0001112223334", quantity: 1 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Dinner",
+          items: [{ upc: "0001112223334", quantity: 1 }],
+        }),
+      ),
     ).toBe(true);
     // Plain ingredients can reach a list without a Kroger UPC.
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Dinner",
-        items: [{ productName: "Milk", quantity: 1 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Dinner",
+          items: [{ productName: "Milk", quantity: 1 }],
+        }),
+      ),
     ).toBe(true);
     // But an item with neither identifier is not.
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Dinner",
-        items: [{ quantity: 1 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Dinner",
+          items: [{ quantity: 1 }],
+        }),
+      ),
     ).toBe(false);
   });
 });

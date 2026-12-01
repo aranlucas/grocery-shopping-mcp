@@ -1,14 +1,14 @@
-import createClient from "openapi-fetch";
 import { describe, expect, it } from "vitest";
-import type { paths } from "@/services/kroger/product.js";
-import { requestTimeoutMiddleware } from "@/utils/request-timeout.js";
+import { createKrogerClients } from "@/services/kroger/client.js";
+
+const token = () => ({ accessToken: "test-token", tokenExpiresAt: Infinity });
 
 describe("request deadlines", () => {
   it("aborts a stalled request and creates an independent deadline for the next request", async () => {
     const signals: AbortSignal[] = [];
 
-    const client = createClient<paths>({
-      baseUrl: "https://api.kroger.com",
+    const { productClient: client } = createKrogerClients(token, null, undefined, undefined, {
+      timeoutMs: 10,
       fetch: async (request) => {
         signals.push(request.signal);
 
@@ -24,7 +24,6 @@ describe("request deadlines", () => {
       },
     });
 
-    client.use(requestTimeoutMiddleware(undefined, 10));
     await expect(
       client.GET("/v1/products", {
         params: { query: { "filter.term": "milk" } },
@@ -48,16 +47,20 @@ describe("request deadlines", () => {
     const reason = new Error("caller cancelled");
     controller.abort(reason);
 
-    const client = createClient<paths>({
-      baseUrl: "https://api.kroger.com",
-      fetch: async (request) => {
-        request.signal.throwIfAborted();
+    const { productClient: client } = createKrogerClients(
+      token,
+      null,
+      controller.signal,
+      undefined,
+      {
+        fetch: async (request) => {
+          request.signal.throwIfAborted();
 
-        return Response.json({ data: [] });
+          return Response.json({ data: [] });
+        },
       },
-    });
+    );
 
-    client.use(requestTimeoutMiddleware(controller.signal));
     await expect(
       client.GET("/v1/products", {
         params: { query: { "filter.term": "milk" } },

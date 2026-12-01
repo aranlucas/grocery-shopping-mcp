@@ -1,25 +1,7 @@
 import { z } from "zod";
 import { memoryKv } from "@test/memory-kv.js";
-import {
-  createQuerySerializer,
-  defaultBodySerializer,
-  defaultPathSerializer,
-  type MergedOptions,
-  type Middleware,
-} from "openapi-fetch";
 
-const middlewareOptions: MergedOptions = {
-  baseUrl: "https://api.kroger.com",
-  parseAs: "json",
-  querySerializer: createQuerySerializer(),
-  bodySerializer: defaultBodySerializer,
-  pathSerializer: defaultPathSerializer,
-  fetch: async () => {
-    throw new Error("Unexpected middleware fetch");
-  },
-};
-
-type MiddlewareResult = Awaited<ReturnType<NonNullable<Middleware["onRequest"]>>>;
+type MiddlewareResult = Request | Response | undefined;
 
 function responseResult(value: MiddlewareResult): Response {
   if (!(value instanceof Response)) {
@@ -62,10 +44,6 @@ describe("KrogerTokenExpiredError", () => {
 function makeRequestParams(request: Request) {
   return {
     request,
-    schemaPath: "/v1/products",
-    params: {},
-    options: middlewareOptions,
-    id: "test",
   };
 }
 
@@ -73,10 +51,6 @@ function makeResponseParams(request: Request, response: Response) {
   return {
     request,
     response,
-    schemaPath: "/v1/products",
-    params: {},
-    options: middlewareOptions,
-    id: "test",
   };
 }
 
@@ -222,10 +196,6 @@ function makeCacheMockKv(initialData: Record<string, string> = {}) {
 function makeCacheRequestParams(request: Request) {
   return {
     request,
-    schemaPath: "/v1/products/{id}",
-    params: {},
-    options: middlewareOptions,
-    id: "test",
   };
 }
 
@@ -233,10 +203,6 @@ function makeCacheResponseParams(request: Request, response: Response) {
   return {
     request,
     response,
-    schemaPath: "/v1/products/{id}",
-    params: {},
-    options: middlewareOptions,
-    id: "test",
   };
 }
 

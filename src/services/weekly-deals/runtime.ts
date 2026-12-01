@@ -1,10 +1,9 @@
-import type { paths as ProductPaths } from "../kroger/product.js";
-import type { FetchOptions } from "openapi-fetch";
+import { Result } from "effect";
+import type { KrogerClients, KrogerReadOptions } from "../kroger/client.js";
 
-type ProductSearchOptions = FetchOptions<ProductPaths["/v1/products"]["get"]>;
+type ProductSearchOptions = KrogerReadOptions<"/v1/products">;
 
 import type { ProductSearchFn } from "../qfc-weekly-deals.js";
-import type { KrogerClients } from "../kroger/client.js";
 import type { PreferredLocationStore } from "../../utils/shopping-store.js";
 import type { WeeklyDealsLoader, WeeklyDealsServiceDependencies } from "./service.js";
 import type { WeeklyDealsCache } from "./cache.js";
@@ -27,8 +26,8 @@ export function createWeeklyDealsLoader(
 ): WeeklyDealsLoader {
   const serviceDependencies: WeeklyDealsServiceDependencies = {
     resolveLocationId: (storeId) =>
-      safeResolveLocationId(dependencies.preferredLocation, storeId).map(
-        ({ locationId }) => locationId,
+      safeResolveLocationId(dependencies.preferredLocation, storeId).then(
+        Result.map(({ locationId }) => locationId),
       ),
     weeklyDealsCache: dependencies.weeklyDealsCache,
     fetchLive: async ({ locationId, limit, pageLimit, signal }) => {
@@ -74,11 +73,11 @@ function createProductSearch(
       `search weekly deals for "${term}"`,
     );
 
-    return apiResult.match(
-      (value) => value.data ?? [],
-      (error) => {
+    return Result.match(apiResult, {
+      onSuccess: (value) => value.data ?? [],
+      onFailure: (error) => {
         throw new AppErrorException(error);
       },
-    );
+    });
   };
 }

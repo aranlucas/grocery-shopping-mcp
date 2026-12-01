@@ -1,6 +1,7 @@
-import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
+import { CoercedNumber, strictStruct } from "../utils/schema.js";
+import { registerEffectAppTool } from "../utils/effect-mcp.js";
+import type { McpRegistration } from "../utils/effect-mcp.js";
+import { Schema, Effect, Result } from "effect";
 
 import type { OrderRecord } from "../domain/shopping.js";
 import type { OrderHistoryStore, PreferredLocationStore } from "../utils/shopping-store.js";
@@ -9,39 +10,46 @@ import { appResult } from "../app-results.js";
 import { formatShoppingListItemCompact } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
 import { safeStorage } from "../utils/result.js";
-import { toMcpError } from "../utils/mcp-result.js";
 import { validationError } from "../errors.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { MAX_ITEM_BATCH, storeIdSchema, upcSchema } from "../domain/shopping-schemas.js";
 
-const orderItemSchema = z.strictObject({
-  upc: upcSchema.optional().describe("13-digit UPC from search_products, if known"),
-  productName: z.string().trim().min(1).max(200),
-  quantity: z.coerce.number().int().min(1).max(999).default(1),
-  price: z.coerce.number().min(0).optional(),
+const orderItemSchema = strictStruct({
+  upc: Schema.optional(upcSchema).pipe(
+    Schema.annotateEncoded({ description: "13-digit UPC from search_products, if known" }),
+  ),
+  productName: Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
+  quantity: CoercedNumber.check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(1))
+    .check(Schema.isLessThanOrEqualTo(999))
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 1))),
+  price: Schema.optional(CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 
-export const recordOrderInputSchema = z.object({
-  items: z
-    .array(orderItemSchema)
-    .min(1, { message: "At least one ordered item is required" })
-    .max(MAX_ITEM_BATCH)
-    .describe("Items that were actually purchased in the completed order"),
-  storeId: storeIdSchema
-    .optional()
-    .describe(
-      "8-character storeId from search_stores; defaults to the preferred store. Put a store name in notes if its ID is unknown.",
+export const recordOrderInputSchema = Schema.Struct({
+  items: Schema.mutable(Schema.Array(orderItemSchema))
+    .check(Schema.isMinLength(1, { message: "At least one ordered item is required" }))
+    .check(Schema.isMaxLength(MAX_ITEM_BATCH))
+    .pipe(
+      Schema.annotateEncoded({
+        description: "Items that were actually purchased in the completed order",
+      }),
     ),
-  notes: z.string().max(500).optional(),
-  orderId: z
-    .string()
-    .trim()
-    .min(1)
-    .max(100)
-    .optional()
-    .describe(
-      "Stable ID for this purchase, such as the Kroger order number. Retrying with the same orderId records the order once.",
-    ),
+  storeId: Schema.optional(storeIdSchema).pipe(
+    Schema.annotateEncoded({
+      description:
+        "8-character storeId from search_stores; defaults to the preferred store. Put a store name in notes if its ID is unknown.",
+    }),
+  ),
+  notes: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  orderId: Schema.optional(
+    Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(100)),
+  ).pipe(
+    Schema.annotateEncoded({
+      description:
+        "Stable ID for this purchase, such as the Kroger order number. Retrying with the same orderId records the order once.",
+    }),
+  ),
 });
 
 export type OrderToolDependencies = {
@@ -50,10 +58,10 @@ export type OrderToolDependencies = {
 };
 
 export function registerOrderTools(
-  server: McpServer,
+  server: McpRegistration,
   { orderHistory, preferredLocation }: OrderToolDependencies,
 ): void {
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "record_order",
     {
@@ -69,85 +77,92 @@ export function registerOrderTools(
       },
       inputSchema: recordOrderInputSchema,
     },
-    async ({ items, storeId, notes, orderId: requestedOrderId }) => {
-      getProps();
+    ({ items, storeId, notes, orderId: requestedOrderId }) =>
+      Effect.gen(function* () {
+        yield* getProps;
 
-      const locationId =
-        storeId ??
-        (await safeStorage(() => preferredLocation.get(), "fetch preferred store").match(
-          (store) => store?.locationId,
-          (): undefined => undefined,
-        ));
+        const locationId =
+          storeId ??
+          (yield* Effect.promise(() =>
+            safeStorage(() => preferredLocation.get(), "fetch preferred store").then(
+              Result.match({
+                onSuccess: (store) => store?.locationId,
+                onFailure: () => null,
+              }),
+            ),
+          ));
 
-      const orderId = requestedOrderId ?? `ORD-${crypto.randomUUID()}`;
-      const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
+        const orderId = requestedOrderId ?? `ORD-${crypto.randomUUID()}`;
+        const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
 
-      const estimatedTotal = items.reduce(
-        (sum, item) => sum + (item.price ?? 0) * item.quantity,
-        0,
-      );
-
-      const order: OrderRecord = {
-        orderId,
-        items,
-        totalItems,
-        estimatedTotal: estimatedTotal > 0 ? estimatedTotal : undefined,
-        placedAt: new Date().toISOString(),
-        locationId,
-        notes,
-      };
-
-      const result = await safeStorage(() => orderHistory.add(order), "record order");
-
-      if (result.isErr()) {
-        return toMcpError(result.error);
-      }
-
-      const { record, created } = result.value;
-
-      if (!created && JSON.stringify(record.items) !== JSON.stringify(items)) {
-        return toMcpError(
-          validationError(
-            `orderId=${orderId} is already recorded with different items. Use a new orderId for a different purchase.`,
-          ),
+        const estimatedTotal = items.reduce(
+          (sum, item) => sum + (item.price ?? 0) * item.quantity,
+          0,
         );
-      }
 
-      const pricedLines = record.items.filter((item) => item.price !== undefined).length;
+        const order: OrderRecord = {
+          orderId,
+          items,
+          totalItems,
+          estimatedTotal: estimatedTotal > 0 ? estimatedTotal : undefined,
+          placedAt: new Date().toISOString(),
+          locationId: locationId ?? undefined,
+          notes,
+        };
 
-      const summary = `orderId=${record.orderId} | ${record.items.length} line item(s), ${record.totalItems} package(s)`;
+        const result = yield* Effect.promise(() =>
+          safeStorage(() => orderHistory.add(order), "record order"),
+        );
 
-      return Object.assign(
-        {
-          content: [
-            {
-              type: "text" as const,
-              text: [
-                created
-                  ? `Order recorded successfully: ${summary}`
-                  : `Order already recorded: ${summary}. Nothing was added.`,
-                ...(record.locationId ? [`storeId=${record.locationId}`] : []),
-                ...(record.estimatedTotal === undefined
-                  ? []
-                  : [
-                      `Estimated total: $${record.estimatedTotal.toFixed(2)} (${pricedLines}/${record.items.length} lines priced)`,
-                    ]),
-                ...record.items.map((item) => `- ${formatShoppingListItemCompact(item)}`),
-                ...(record.notes ? [`Notes: ${record.notes}`] : []),
-              ].join("\n"),
-            },
-          ],
-        },
-        appResult("record_order", {
-          orderId: record.orderId,
-          items: record.items,
-          totalItems: record.totalItems,
-          estimatedTotal: record.estimatedTotal,
-          placedAt: record.placedAt,
-          locationId: record.locationId,
-          notes: record.notes,
-        }),
-      );
-    },
+        if (Result.isFailure(result)) {
+          return yield* Effect.fail(result.failure);
+        }
+
+        const { record, created } = result.success;
+
+        if (!created && JSON.stringify(record.items) !== JSON.stringify(items)) {
+          return yield* Effect.fail(
+            validationError(
+              `orderId=${orderId} is already recorded with different items. Use a new orderId for a different purchase.`,
+            ),
+          );
+        }
+
+        const pricedLines = record.items.filter((item) => item.price !== undefined).length;
+
+        const summary = `orderId=${record.orderId} | ${record.items.length} line item(s), ${record.totalItems} package(s)`;
+
+        return Object.assign(
+          {
+            content: [
+              {
+                type: "text" as const,
+                text: [
+                  created
+                    ? `Order recorded successfully: ${summary}`
+                    : `Order already recorded: ${summary}. Nothing was added.`,
+                  ...(record.locationId ? [`storeId=${record.locationId}`] : []),
+                  ...(record.estimatedTotal === undefined
+                    ? []
+                    : [
+                        `Estimated total: $${record.estimatedTotal.toFixed(2)} (${pricedLines}/${record.items.length} lines priced)`,
+                      ]),
+                  ...record.items.map((item) => `- ${formatShoppingListItemCompact(item)}`),
+                  ...(record.notes ? [`Notes: ${record.notes}`] : []),
+                ].join("\n"),
+              },
+            ],
+          },
+          appResult("record_order", {
+            orderId: record.orderId,
+            items: record.items,
+            totalItems: record.totalItems,
+            estimatedTotal: record.estimatedTotal,
+            placedAt: record.placedAt,
+            locationId: record.locationId,
+            notes: record.notes,
+          }),
+        );
+      }),
   );
 }

@@ -1,24 +1,22 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 
-import shoppingSchema from "../migrations/0000_flawless_sister_grimm.sql?raw";
-import mealPlanSchema from "../migrations/0001_harsh_marvel_apes.sql?raw";
+const migrations = import.meta.glob<string>(
+  ["../migrations/*.sql", "../migrations/*/migration.sql"],
+  { eager: true, import: "default", query: "?raw" },
+);
 
-/** Run the same SQL used by Wrangler migrations in local Worker tests. */
+/** Apply the same names, SQL, and ordering as the production D1 command. */
 export async function ensureShoppingSchema(): Promise<void> {
-  await applyD1Migrations(env.SHOPPING_DB, [
-    {
-      name: "0000_flawless_sister_grimm.sql",
-      queries: shoppingSchema
-        .split("--> statement-breakpoint")
-        .map((statement) => statement.trim())
-        .filter(Boolean),
-    },
-    {
-      name: "0001_harsh_marvel_apes.sql",
-      queries: mealPlanSchema
-        .split("--> statement-breakpoint")
-        .map((statement) => statement.trim())
-        .filter(Boolean),
-    },
-  ]);
+  await applyD1Migrations(
+    env.SHOPPING_DB,
+    Object.entries(migrations)
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([path, sql]) => ({
+        name: path.slice("../migrations/".length),
+        queries: sql
+          .split("--> statement-breakpoint")
+          .map((statement) => statement.trim())
+          .filter(Boolean),
+      })),
+  );
 }

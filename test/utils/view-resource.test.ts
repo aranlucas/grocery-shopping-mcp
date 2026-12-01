@@ -1,19 +1,15 @@
 import { env as workerEnv } from "cloudflare:test";
 import { strictFake } from "@test/strict-fake.js";
-import { authenticatedRequest } from "@test/authenticated-request.js";
-import {
-  isInputRequiredResult,
-  McpServer,
-  type RegisteredResource,
-} from "@modelcontextprotocol/server";
+import { Effect } from "effect";
+import { McpRegistration } from "@/utils/effect-mcp.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { APP_VIEW_URI, registerViewResource } from "@/utils/view-resource.js";
 
 const EXPECTED_MIME_TYPE = "text/html;profile=mcp-app";
 
-function makeServer(): McpServer {
-  return new McpServer({ name: "view-resource-test", version: "1.0.0" });
+function makeServer() {
+  return new McpRegistration();
 }
 
 // A minimal fake Fetcher that allows controlling fetch responses in tests
@@ -35,16 +31,8 @@ function makeFakeEnv(assetsFetcher: FakeFetcher | null): Env {
   };
 }
 
-async function readResource(resource: RegisteredResource, uri = APP_VIEW_URI) {
-  const result = await authenticatedRequest((context) =>
-    Promise.resolve(resource.readCallback(new URL(uri), context)),
-  );
-
-  if (isInputRequiredResult(result)) {
-    throw new Error("resource returned no content");
-  }
-
-  return result;
+function readResource(resource: ReturnType<typeof registerViewResource>, uri = APP_VIEW_URI) {
+  return Effect.runPromise(resource.readCallback(new URL(uri)));
 }
 
 describe("registerViewResource", () => {

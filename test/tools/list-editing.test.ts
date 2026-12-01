@@ -1,4 +1,4 @@
-import { err } from "neverthrow";
+import { Result, Schema } from "effect";
 import { storageError } from "@/errors.js";
 import { env } from "cloudflare:test";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
@@ -73,16 +73,21 @@ describe("shopping list editing tools", () => {
 
     for (const invalid of [null, false, "", " ", []]) {
       expect(
-        schema.safeParse({
-          listId: "list-a",
-          change: [{ itemId: "item-1", checked: true, quantity: invalid }],
-        }).success,
+        Result.isSuccess(
+          Schema.decodeUnknownResult(schema)({
+            listId: "list-a",
+            change: [{ itemId: "item-1", checked: true, quantity: invalid }],
+          }),
+        ),
       ).toBe(false);
     }
 
     for (const zero of [0, "0"]) {
       expect(
-        schema.parse({ listId: "list-a", change: [{ itemId: "item-1", quantity: zero }] }),
+        Schema.decodeUnknownSync(schema)({
+          listId: "list-a",
+          change: [{ itemId: "item-1", quantity: zero }],
+        }),
       ).toMatchObject({ change: [{ quantity: 0 }] });
     }
   });
@@ -180,13 +185,13 @@ describe("shopping list editing tools", () => {
 
     await expect(
       getCapturedHandler("create_shopping_list")({ name: "Large list", items }),
-    ).rejects.toThrow("Too big");
+    ).rejects.toThrow("at most 40");
     await expect(
       getCapturedHandler("update_shopping_list")({
         listId: "list-a",
         add: items,
       }),
-    ).rejects.toThrow("Too big");
+    ).rejects.toThrow("at most 40");
 
     expect(enrich).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
@@ -200,7 +205,11 @@ describe("shopping list editing tools", () => {
 
     const { inputSchema } = config;
 
-    expect(inputSchema.safeParse({ listId: "list-a", add: [{ quantity: 1 }] }).success).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(inputSchema)({ listId: "list-a", add: [{ quantity: 1 }] }),
+      ),
+    ).toBe(false);
   });
 
   it("attaches a selected UPC to the existing row and rejects misspelled edit fields", async () => {
@@ -232,12 +241,16 @@ describe("shopping list editing tools", () => {
     const { inputSchema } = config;
 
     expect(
-      inputSchema.safeParse({
-        listId: "list-a",
-        add: [{ productRef: "kroger:1", productName: "Milk" }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(inputSchema)({
+          listId: "list-a",
+          add: [{ productRef: "kroger:1", productName: "Milk" }],
+        }),
+      ),
     ).toBe(false);
-    expect(inputSchema.safeParse({ listId: "list-a" }).success).toBe(false);
+    expect(Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({ listId: "list-a" }))).toBe(
+      false,
+    );
   });
 
   it("commits removals by name or zero, patches only supplied fields, and returns added IDs", async () => {
@@ -318,7 +331,7 @@ describe("shopping list editing tools", () => {
   it("preserves the list when a replacement UPC lookup fails", async () => {
     const { list, update, fixture, read } = await setupEdit([{ productName: "Milk", quantity: 1 }]);
     vi.spyOn(fixture.productService, "enrichProductNames").mockResolvedValue(
-      err(storageError("Catalog unavailable")),
+      Result.fail(storageError("Catalog unavailable")),
     );
     const result = await update({ listId: list.id, remove: ["Milk"], add: [{ upc: "123" }] });
     expect(result.isError).toBe(true);

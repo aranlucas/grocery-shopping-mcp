@@ -1,25 +1,15 @@
-import { err, fromThrowable, ok, type Result } from "neverthrow";
-import type * as z from "zod/v4";
+import { Result, Schema } from "effect";
 
-export const safeJsonParse: (raw: string) => Result<unknown, SyntaxError> = fromThrowable(
-  // This syntax-only parser deliberately returns untrusted JSON; domain callers must use a schema before access.
-  (raw: string): unknown => JSON.parse(raw),
-  (error): SyntaxError =>
-    error instanceof SyntaxError
-      ? error
-      : new SyntaxError(error instanceof Error ? error.message : String(error)),
-);
+export function safeJsonParse(raw: string): Result.Result<unknown, SyntaxError> {
+  return Result.try({
+    try: (): unknown => JSON.parse(raw),
+    catch: (error) => (error instanceof SyntaxError ? error : new SyntaxError(String(error))),
+  });
+}
 
-export function safeJsonParseWithSchema<TSchema extends z.ZodType>(
+export function safeJsonParseWithSchema<S extends Schema.ConstraintDecoder<unknown>>(
   jsonString: string,
-  schema: TSchema,
-): Result<z.output<TSchema>, SyntaxError | z.ZodError> {
-  return safeJsonParse(jsonString).match(
-    (data) => {
-      const parsedSchema = schema.safeParse(data);
-
-      return parsedSchema.success ? ok(parsedSchema.data) : err(parsedSchema.error);
-    },
-    (parseError) => err(parseError),
-  );
+  schema: S,
+): Result.Result<S["Type"], SyntaxError | Schema.SchemaError> {
+  return Result.flatMap(safeJsonParse(jsonString), Schema.decodeUnknownResult(schema));
 }

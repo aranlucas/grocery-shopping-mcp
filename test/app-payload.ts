@@ -1,13 +1,14 @@
-import { z } from "zod";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { Schema } from "effect";
 
-type PayloadEnvelope = Pick<CallToolResult, "structuredContent">;
+type PayloadEnvelope = { readonly structuredContent?: unknown };
 
-/** Validate the schema's input contract without cloning it. Tests checking for
- * forbidden extra fields must observe the original payload, not a stripped copy.
- */
-export function parseToolPayload<T extends z.ZodType>(schema: T, result: PayloadEnvelope) {
-  return z
-    .custom<z.input<T>>((value) => schema.safeParse(value).success)
-    .parse(result.structuredContent);
+/** Validate first so assertions can still inspect the original wire payload. */
+export function parseToolPayload<T extends Schema.ConstraintDecoder<unknown>>(
+  schema: T,
+  result: PayloadEnvelope,
+): T["Encoded"] {
+  Schema.decodeUnknownSync(schema)(result.structuredContent);
+
+  // SAFETY: The decoder above has validated this exact input against the schema.
+  return result.structuredContent;
 }

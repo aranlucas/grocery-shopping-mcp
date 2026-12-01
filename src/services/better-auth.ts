@@ -1,6 +1,6 @@
 import { verifyBearerToken } from "better-auth/oauth2";
 import type { JWTPayload } from "jose";
-import { z } from "zod/v4";
+import { Result, Schema } from "effect";
 
 type McpSettingsEnv = { MCP_RESOURCE_URL: string; MCP_ALLOWED_ORIGINS?: string };
 
@@ -15,19 +15,25 @@ export function authIdentity(issuer: string, subject: string): AuthIdentity {
   return { id: JSON.stringify([issuer, subject]), issuer, subject };
 }
 
-const httpsUrl = z.url().refine((value) => {
-  const url = new URL(value);
+const httpsUrl = Schema.String.check(
+  Schema.makeFilter((value) => {
+    if (!URL.canParse(value)) {
+      return false;
+    }
 
-  return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash;
-});
+    const url = new URL(value);
 
-const settingsSchema = z.object({
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash;
+  }),
+);
+
+const settingsSchema = Schema.Struct({
   BETTER_AUTH_ISSUER: httpsUrl,
   BETTER_AUTH_JWKS_URL: httpsUrl,
 });
 
 export function authSettings(env: AuthBindings) {
-  const parsed = settingsSchema.parse(env);
+  const parsed = Schema.decodeUnknownSync(settingsSchema)(env);
 
   return {
     issuer: parsed.BETTER_AUTH_ISSUER,
@@ -37,13 +43,15 @@ export function authSettings(env: AuthBindings) {
 
 /** The resource identifier is the protected endpoint, not its host origin. */
 export function mcpSettings(env: McpSettingsEnv) {
-  const resource = httpsUrl
-    .refine((value) => new URL(value).pathname === "/mcp")
-    .parse(env.MCP_RESOURCE_URL);
+  const resource = Schema.decodeUnknownSync(
+    httpsUrl.check(Schema.makeFilter((value) => new URL(value).pathname === "/mcp")),
+  )(env.MCP_RESOURCE_URL);
 
-  const configuredOrigins = z
-    .array(httpsUrl.refine((value) => new URL(value).origin === value))
-    .parse(JSON.parse(env.MCP_ALLOWED_ORIGINS ?? "[]"));
+  const configuredOrigins = Schema.decodeUnknownSync(
+    Schema.mutable(
+      Schema.Array(httpsUrl.check(Schema.makeFilter((value) => new URL(value).origin === value))),
+    ),
+  )(JSON.parse(env.MCP_ALLOWED_ORIGINS ?? "[]"));
 
   return {
     resource,
@@ -51,12 +59,12 @@ export function mcpSettings(env: McpSettingsEnv) {
   };
 }
 
-const accessClaimsSchema = z.object({
-  sub: z.string().min(1).max(256),
-  client_id: z.string().min(1),
-  scope: z.string(),
-  exp: z.number().int().positive(),
-  iat: z.number().int().nonnegative(),
+const accessClaimsSchema = Schema.Struct({
+  sub: Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(256)),
+  client_id: Schema.String.check(Schema.isMinLength(1)),
+  scope: Schema.String,
+  exp: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThan(0)),
+  iat: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
 });
 
 export function accessTokenOptions(env: AuthBindings, resource: string) {
@@ -76,21 +84,21 @@ export function accessTokenOptions(env: AuthBindings, resource: string) {
 }
 
 export function shoppingIdentity(issuer: string, payload: JWTPayload) {
-  const claims = accessClaimsSchema.safeParse(payload);
+  const claims = Schema.decodeUnknownResult(accessClaimsSchema)(payload);
 
   if (
-    !claims.success ||
-    claims.data.iat > Math.floor(Date.now() / 1000) + 30 ||
+    !Result.isSuccess(claims) ||
+    claims.success.iat > Math.floor(Date.now() / 1000) + 30 ||
     payload.cnf !== undefined
   ) {
     return null;
   }
 
   return {
-    props: authIdentity(issuer, claims.data.sub),
-    clientId: claims.data.client_id,
-    expiresAt: claims.data.exp,
-    scope: claims.data.scope.split(" "),
+    props: authIdentity(issuer, claims.success.sub),
+    clientId: claims.success.client_id,
+    expiresAt: claims.success.exp,
+    scope: claims.success.scope.split(" "),
   };
 }
 

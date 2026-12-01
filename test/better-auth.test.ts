@@ -1,7 +1,9 @@
 import { SELF, env, reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
-import { getMcpAuthContext } from "agents/mcp/server";
+import { Effect, Schema } from "effect";
+import { McpRegistration } from "@/utils/effect-mcp.js";
+import { getProps } from "@/utils/request-identity.js";
+import { APP_VIEW_URI } from "@/utils/view-resource.js";
 import * as composition from "@/composition.js";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { authIdentity, validateAccessToken } from "@/services/better-auth.js";
@@ -350,24 +352,16 @@ describe("Better Auth resource server", () => {
     async ({ clientId, extraClaims }) => {
       await seedKrogerConnection("subject-a");
       vi.spyOn(composition, "buildServer").mockImplementation((_env, context) => {
-        const server = new McpServer({
-          name: "auth-context-probe",
-          version: "1",
-        });
+        const server = new McpRegistration(context.props);
+        server.registerTool("probe", { inputSchema: Schema.Struct({}) }, () =>
+          Effect.map(getProps, ({ id }) => ({
+            content: [
+              { type: "text", text: JSON.stringify({ userId: id, clientId: context.clientId }) },
+            ],
+          })),
+        );
 
-        server.registerTool("probe", {}, async () => ({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                userId: getMcpAuthContext()?.props.id,
-                clientId: context.authInfo?.clientId,
-              }),
-            },
-          ],
-        }));
-
-        return server;
+        return Effect.succeed(server);
       });
 
       // Auth's exchange preserves the user/session claims but sets client_id to the exchanging service.
@@ -401,6 +395,17 @@ describe("Better Auth resource server", () => {
     const client = await connectClient(token);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toContain("get_shopping_profile");
+    expect(tools.find((tool) => tool.name === "search_products")?._meta).toMatchObject({
+      ui: { resourceUri: APP_VIEW_URI },
+      "ui/resourceUri": APP_VIEW_URI,
+    });
+    expect((await client.listResourceTemplates()).resourceTemplates).toContainEqual(
+      expect.objectContaining({ uriTemplate: "shopping://product/{upc}" }),
+    );
+    const prompt = await client.getPrompt({ name: "shop_recipe_ingredients", arguments: {} });
+    const message = prompt.messages[0]?.content;
+    expect(message?.type).toBe("text");
+    expect(message?.type === "text" ? message.text : "").toContain("classic apple pie");
     expect(
       (await client.callTool({ name: "get_shopping_profile", arguments: {} })).isError,
     ).toBeFalsy();

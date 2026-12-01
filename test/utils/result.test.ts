@@ -1,7 +1,7 @@
 import type { PreferredLocation } from "@/domain/shopping.js";
 import { strictFake } from "@test/strict-fake.js";
 import { describe, expect, it, vi } from "vitest";
-import * as z from "zod/v4";
+import { Result, Schema } from "effect";
 
 import type { Props } from "@/utils/request-identity.js";
 
@@ -54,45 +54,45 @@ describe("safeJsonParse", () => {
   it("returns parsed JSON", () => {
     const result = safeJsonParse('{"name":"milk","quantity":2}');
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual({ name: "milk", quantity: 2 });
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual({ name: "milk", quantity: 2 });
   });
 
   it("returns a SyntaxError for malformed JSON", () => {
     const result = safeJsonParse('{"name":');
 
-    expect(result.isErr()).toBe(true);
-    expect(result._unsafeUnwrapErr()).toBeInstanceOf(SyntaxError);
+    expect(Result.isFailure(result)).toBe(true);
+    expect(Result.getOrThrow(Result.flip(result))).toBeInstanceOf(SyntaxError);
   });
 });
 
 // --- safeJsonParseWithSchema ---
 
 describe("safeJsonParseWithSchema", () => {
-  const schema = z.object({
-    name: z.string(),
-    quantity: z.number().int().positive(),
+  const schema = Schema.Struct({
+    name: Schema.String,
+    quantity: Schema.Finite.check(Schema.isInt(), Schema.isGreaterThan(0)),
   });
 
   it("returns validated data for valid JSON matching the schema", () => {
     const result = safeJsonParseWithSchema('{"name":"milk","quantity":2}', schema);
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual({ name: "milk", quantity: 2 });
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual({ name: "milk", quantity: 2 });
   });
 
   it("returns a SyntaxError for malformed JSON", () => {
     const result = safeJsonParseWithSchema('{"name":', schema);
 
-    expect(result.isErr()).toBe(true);
-    expect(result._unsafeUnwrapErr()).toBeInstanceOf(SyntaxError);
+    expect(Result.isFailure(result)).toBe(true);
+    expect(Result.getOrThrow(Result.flip(result))).toBeInstanceOf(SyntaxError);
   });
 
-  it("returns a ZodError for JSON that does not match the schema", () => {
+  it("returns a SchemaError for JSON that does not match the schema", () => {
     const result = safeJsonParseWithSchema('{"name":"milk","quantity":0}', schema);
 
-    expect(result.isErr()).toBe(true);
-    expect(result._unsafeUnwrapErr()).toBeInstanceOf(z.ZodError);
+    expect(Result.isFailure(result)).toBe(true);
+    expect(Result.getOrThrow(Result.flip(result))).toBeInstanceOf(Schema.SchemaError);
   });
 });
 
@@ -106,7 +106,7 @@ describe("fromApiResponse", () => {
       throw cause;
     }, "read product");
 
-    const error = result._unsafeUnwrapErr();
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error).toMatchObject({ type: "NETWORK_ERROR", cause });
     expect(error.message).toContain("read product");
     expect(error.message).not.toContain("adapter failed");
@@ -124,8 +124,8 @@ describe("fromApiResponse", () => {
       "read product",
     );
 
-    expect(sync._unsafeUnwrapErr()).toBe(failure);
-    expect(async._unsafeUnwrapErr()).toBe(failure);
+    expect(Result.getOrThrow(Result.flip(sync))).toBe(failure);
+    expect(Result.getOrThrow(Result.flip(async))).toBe(failure);
   });
 
   it("returns Ok when data present", async () => {
@@ -138,8 +138,8 @@ describe("fromApiResponse", () => {
       "test api",
     );
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual({ items: [1, 2, 3] });
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual({ items: [1, 2, 3] });
   });
 
   it("returns Ok with undefined data for 204 No Content", async () => {
@@ -152,8 +152,8 @@ describe("fromApiResponse", () => {
       "test api",
     );
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toBeUndefined();
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toBeUndefined();
   });
 
   it("returns Err when error present", async () => {
@@ -166,8 +166,8 @@ describe("fromApiResponse", () => {
       "test api",
     );
 
-    expect(result.isErr()).toBe(true);
-    const error = result._unsafeUnwrapErr();
+    expect(Result.isFailure(result)).toBe(true);
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error.type).toBe("API_ERROR");
     expect(error.message).toContain("test api");
     expect(error.type === "API_ERROR" && error.status).toBe(400);
@@ -183,8 +183,8 @@ describe("fromApiResponse", () => {
       "test api",
     );
 
-    expect(result.isErr()).toBe(true);
-    const error = result._unsafeUnwrapErr();
+    expect(Result.isFailure(result)).toBe(true);
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error.type).toBe("API_ERROR");
     expect(error.type === "API_ERROR" && error.status).toBe(500);
   });
@@ -192,7 +192,7 @@ describe("fromApiResponse", () => {
   it("keeps a rejected request's raw text out of the model-facing message", async () => {
     const result = await fromApiResponse(Promise.reject("socket hang up at 10.0.0.4"), "test api");
 
-    const error = result._unsafeUnwrapErr();
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error).toMatchObject({ type: "NETWORK_ERROR", cause: "socket hang up at 10.0.0.4" });
     expect(error.message).toContain("test api");
     expect(error.message).not.toContain("10.0.0.4");
@@ -204,8 +204,8 @@ describe("fromApiResponse", () => {
       "search products",
     );
 
-    expect(result.isErr()).toBe(true);
-    const error = result._unsafeUnwrapErr();
+    expect(Result.isFailure(result)).toBe(true);
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error.type).toBe("AUTH_ERROR");
     expect(error.message).toBe("Kroger access token has expired. Reconnect.");
   });
@@ -312,8 +312,8 @@ describe("safeResolveLocationId", () => {
 
     const result = await safeResolveLocationId(storage.preferredLocation, "70500847");
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual({ locationId: "70500847" });
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual({ locationId: "70500847" });
   });
 
   it("falls back to preferred location from storage when no locationId provided", async () => {
@@ -326,8 +326,8 @@ describe("safeResolveLocationId", () => {
     });
 
     const result = await safeResolveLocationId(storage.preferredLocation);
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual({
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual({
       locationId: "70500847",
       locationName: "QFC #815",
     });
@@ -336,8 +336,8 @@ describe("safeResolveLocationId", () => {
   it("returns NOT_FOUND error when no location provided and no preferred location set", async () => {
     const storage = mockStorage(null);
     const result = await safeResolveLocationId(storage.preferredLocation);
-    expect(result.isErr()).toBe(true);
-    const error = result._unsafeUnwrapErr();
+    expect(Result.isFailure(result)).toBe(true);
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error.type).toBe("NOT_FOUND");
     expect(error.message).toContain("No location specified");
   });
@@ -350,8 +350,8 @@ describe("safeResolveLocationId", () => {
     };
 
     const result = await safeResolveLocationId(storage.preferredLocation);
-    expect(result.isErr()).toBe(true);
-    const error = result._unsafeUnwrapErr();
+    expect(Result.isFailure(result)).toBe(true);
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error.type).toBe("STORAGE_ERROR");
     expect(error.message).not.toContain("KV unavailable");
   });
@@ -365,7 +365,7 @@ describe("safeStorage", () => {
       throw new Error("sync failure");
     }, "read");
 
-    expect(result._unsafeUnwrapErr()).toMatchObject({
+    expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
       type: "STORAGE_ERROR",
       message: "Could not read. Retry shortly.",
     });
@@ -378,8 +378,8 @@ describe("safeStorage", () => {
       throw new AppErrorException(failure);
     }, "read");
 
-    expect(result._unsafeUnwrapErr()).toBe(failure);
-    expect(toMcpError(result._unsafeUnwrapErr())).toMatchObject({
+    expect(Result.getOrThrow(Result.flip(result))).toBe(failure);
+    expect(toMcpError(Result.getOrThrow(Result.flip(result)))).toMatchObject({
       structuredContent: {
         error: { code: "AUTH_ERROR", recovery: "reconnect" },
       },
@@ -387,8 +387,8 @@ describe("safeStorage", () => {
   });
   it("returns Ok with value on success", async () => {
     const result = await safeStorage(() => Promise.resolve([1, 2, 3]), "test");
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual([1, 2, 3]);
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual([1, 2, 3]);
   });
 
   it("names the operation and keeps the raw failure as a server-side cause", async () => {
@@ -396,7 +396,7 @@ describe("safeStorage", () => {
 
     const result = await safeStorage(() => Promise.reject(cause), "save pantry");
 
-    const error = result._unsafeUnwrapErr();
+    const error = Result.getOrThrow(Result.flip(result));
     expect(error).toMatchObject({ type: "STORAGE_ERROR", cause });
     expect(error.message).toContain("save pantry");
     expect(error.message).not.toContain("pantry_items");

@@ -1,7 +1,7 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { Effect, Schema, Result } from "effect";
+import { McpRegistration } from "@/utils/effect-mcp.js";
 import { describe, expect, it, beforeEach, vi } from "vitest";
-import { z, type ZodObject } from "zod/v4";
-import { authenticatedRequest } from "@test/authenticated-request.js";
+import { z } from "zod/v4";
 
 import { registerPrompts } from "@/prompts.js";
 
@@ -23,7 +23,7 @@ type CapturedPrompt = {
   config: {
     title?: string;
     description?: string;
-    argsSchema?: ZodObject<Record<string, z.ZodType>>;
+    argsSchema: Schema.ConstraintDecoder<unknown>;
   };
   handler: PromptHandler;
 };
@@ -39,24 +39,18 @@ const promptResultSchema = z.object({
   ),
 });
 
-function makeServer(): McpServer {
-  const server = new McpServer({ name: "prompt-test", version: "1.0.0" });
+function makeServer() {
+  const server = new McpRegistration();
   const register = server.registerPrompt.bind(server);
   vi.spyOn(server, "registerPrompt").mockImplementation((name, config, callback) => {
     const registered = register(name, config, callback);
     const argsSchema = config.argsSchema;
 
-    if (argsSchema !== undefined && !(argsSchema instanceof z.ZodObject)) {
-      throw new Error("Expected registered Zod prompt arguments");
-    }
-
     capturedPrompts.push({
       name,
       config: { ...config, argsSchema },
       handler: async (args) => {
-        const result = await authenticatedRequest((context) =>
-          Promise.resolve(callback(args, context)),
-        );
+        const result = await Effect.runPromise(registered.executor(args));
 
         return promptResultSchema.parse(result);
       },
@@ -172,9 +166,15 @@ describe("registerPrompts", () => {
     it("argsSchema rejects zip_code values that are not exactly 5 characters", () => {
       const prompt = getPrompt("set_preferred_store");
       const schema = prompt.config.argsSchema;
-      expect(schema?.shape.zip_code.safeParse("1234").success).toBe(false);
-      expect(schema?.shape.zip_code.safeParse("123456").success).toBe(false);
-      expect(schema?.shape.zip_code.safeParse("12345").success).toBe(true);
+      expect(Result.isSuccess(Schema.decodeUnknownResult(schema)({ zip_code: "1234" }))).toBe(
+        false,
+      );
+      expect(Result.isSuccess(Schema.decodeUnknownResult(schema)({ zip_code: "123456" }))).toBe(
+        false,
+      );
+      expect(Result.isSuccess(Schema.decodeUnknownResult(schema)({ zip_code: "12345" }))).toBe(
+        true,
+      );
     });
   });
 
@@ -192,12 +192,11 @@ describe("registerPrompts", () => {
     });
 
     it("argsSchema defaults recipe_type to 'classic apple pie' when not provided", () => {
-      const prompt = getPrompt("shop_recipe_ingredients");
+      const applied = Schema.decodeUnknownSync(
+        getPrompt("shop_recipe_ingredients").config.argsSchema,
+      )({});
 
-      // The Zod schema carries the default; the MCP framework applies it before invoking the handler.
-      const applied = prompt.config.argsSchema?.shape.recipe_type.parse(undefined);
-
-      expect(applied).toBe("classic apple pie");
+      expect(applied).toEqual({ recipe_type: "classic apple pie" });
     });
 
     it("uses 'classic apple pie' in message when handler receives the schema-applied default", async () => {

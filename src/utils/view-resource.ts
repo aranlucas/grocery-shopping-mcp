@@ -1,14 +1,16 @@
-import { registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer, RegisteredResource } from "@modelcontextprotocol/server";
+import { Effect } from "effect";
+import type { McpRegistration } from "./effect-mcp.js";
 
 export const APP_VIEW_URI = "ui://shopping-app";
+
+const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 
 const ERROR_HTML = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/></head>
 <body><div style="text-align:center;padding:32px;color:#9ca3af">
 Error loading view</div></body></html>`;
 
-async function loadViewHtml(env: Env, htmlPath: string): Promise<string> {
+async function loadViewHtml(env: Pick<Env, "ASSETS">, htmlPath: string): Promise<string> {
   try {
     const assets = env.ASSETS;
 
@@ -38,18 +40,14 @@ async function loadViewHtml(env: Env, htmlPath: string): Promise<string> {
  * registration time), so the Env is resolved lazily via getEnv().
  */
 export function registerViewResource(
-  server: McpServer,
-  getEnv: () => Env,
+  server: McpRegistration,
+  getEnv: () => Pick<Env, "ASSETS">,
   resourceUri: string,
   filename: string,
-): RegisteredResource {
-  return registerAppResource(
-    server,
-    resourceUri,
-    resourceUri,
-    { mimeType: RESOURCE_MIME_TYPE },
-    async () => {
-      const html = await loadViewHtml(getEnv(), `/${filename}`);
+) {
+  return server.registerResource(resourceUri, resourceUri, { mimeType: RESOURCE_MIME_TYPE }, () =>
+    Effect.gen(function* () {
+      const html = yield* Effect.promise(() => loadViewHtml(getEnv(), `/${filename}`));
 
       return {
         contents: [
@@ -67,6 +65,6 @@ export function registerViewResource(
           },
         ],
       };
-    },
+    }),
   );
 }

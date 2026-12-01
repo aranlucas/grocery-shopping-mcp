@@ -81,7 +81,9 @@ Kroger requests have a ten-second deadline and inherit request cancellation. Tra
 
 Keep Worker names, resource IDs and Durable Object lifecycle declarations stable across deployments. The current config marks retired objects deleted; do not restore their old bindings. Legacy Kroger-ID shopping records are not migrated to Better Auth identities.
 
-Schema changes use [Drizzle](src/db/schema.ts) and `pnpm db:generate`. Apply pending D1 migrations before deploying code that needs them:
+Effect serves the MCP endpoint over request-scoped Streamable HTTP. Effect Schema defines tool inputs and app payloads, and Kroger calls run through Effect HttpClient. [Drizzle’s Effect D1 driver](src/db/effect-d1.ts) executes database queries and uses Effect SQL’s D1 batches for atomic writes.
+
+Generate schema changes with `pnpm db:generate`. Drizzle Kit v1 writes new migrations into dated subdirectories. The migration command reads both layouts so the original SQL filenames keep their identities in D1. Apply pending D1 migrations before deploying code that needs them.
 
 ```sh
 pnpm db:migrate:remote

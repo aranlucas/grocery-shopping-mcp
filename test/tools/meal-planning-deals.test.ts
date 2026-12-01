@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { z } from "zod";
 import type { MockInstance } from "vitest";
 import type { ToolArguments } from "@test/v2-tool-handler.js";
@@ -58,7 +59,11 @@ function legacyWarning(message: string): WeeklyDealWarning {
 function call(args: ToolArguments = {}) {
   const { inputSchema } = getCapturedTool("get_shopping_profile").config;
 
-  return getCapturedHandler("get_shopping_profile")(inputSchema.parse(args));
+  return getCapturedHandler("get_shopping_profile")(
+    Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+      Schema.decodeUnknownSync(inputSchema)(args),
+    ),
+  );
 }
 
 describe("shopping profile with weekly deals", () => {

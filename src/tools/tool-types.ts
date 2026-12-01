@@ -1,5 +1,3 @@
-import type { z } from "zod";
-
 import type { addShoppingListToCartInputSchema } from "./cart.js";
 import type { updateInventoryInputSchema } from "./inventory.js";
 import type { recordOrderInputSchema } from "./orders.js";
@@ -10,16 +8,16 @@ import type {
   updateShoppingListInputSchema,
 } from "./shopping-list.js";
 
-export type AddShoppingListToCartArgs = z.infer<typeof addShoppingListToCartInputSchema>;
+export type AddShoppingListToCartArgs = (typeof addShoppingListToCartInputSchema)["Type"];
 
-export type CreateShoppingListArgs = z.input<typeof createShoppingListInputSchema>;
+export type CreateShoppingListArgs = (typeof createShoppingListInputSchema)["Encoded"];
 
-export type UpdateInventoryArgs = z.input<typeof updateInventoryInputSchema>;
+export type UpdateInventoryArgs = (typeof updateInventoryInputSchema)["Encoded"];
 
-export type UpdateShoppingListArgs = z.input<typeof updateShoppingListInputSchema>;
+export type UpdateShoppingListArgs = (typeof updateShoppingListInputSchema)["Encoded"];
 
-export type DeleteShoppingListArgs = z.input<typeof deleteShoppingListInputSchema>;
+export type DeleteShoppingListArgs = (typeof deleteShoppingListInputSchema)["Encoded"];
 
-export type GetShoppingListArgs = z.input<typeof getShoppingListInputSchema>;
+export type GetShoppingListArgs = (typeof getShoppingListInputSchema)["Encoded"];
 
-export type RecordOrderArgs = z.input<typeof recordOrderInputSchema>;
+export type RecordOrderArgs = (typeof recordOrderInputSchema)["Encoded"];

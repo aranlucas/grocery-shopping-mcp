@@ -1,10 +1,10 @@
-import { z } from "zod/v4";
+import { Schema } from "effect";
 import type { AppEnv } from "../env.js";
 import type { KrogerTokenInfo } from "./kroger/client.js";
 
-const tokenSchema = z.object({
-  accessToken: z.string().min(1),
-  expiresAt: z.number().finite().positive(),
+const tokenSchema = Schema.Struct({
+  accessToken: Schema.String.check(Schema.isMinLength(1)),
+  expiresAt: Schema.Finite.check(Schema.isGreaterThan(0)),
 });
 
 /** Auth's per-user broker owns refresh coordination; shopping keeps no credentials. */
@@ -12,7 +12,9 @@ export async function krogerToken(
   env: Pick<AppEnv, "AUTH">,
   userId: string,
 ): Promise<KrogerTokenInfo | null> {
-  z.string().min(1).max(256).parse(userId);
+  Schema.decodeUnknownSync(
+    Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(256)),
+  )(userId);
 
   const result = await env.AUTH.accessToken(userId);
 
@@ -20,7 +22,7 @@ export async function krogerToken(
     return null;
   }
 
-  const token = tokenSchema.parse(result);
+  const token = Schema.decodeUnknownSync(tokenSchema)(result);
 
   if (token.expiresAt <= Date.now()) {
     throw new Error("Auth returned an expired Kroger token");

@@ -9,7 +9,11 @@ declare global {
   }
 }
 
-export type AppEnv = Env & {
+export type AppEnv = Omit<
+  Env,
+  "BETTER_AUTH_ISSUER" | "BETTER_AUTH_JWKS_URL" | "MCP_ALLOWED_ORIGINS" | "MCP_RESOURCE_URL"
+> & {
+  MCP_RESOURCE_URL: string;
   BETTER_AUTH_ISSUER: string;
   BETTER_AUTH_JWKS_URL: string;
   MCP_ALLOWED_ORIGINS?: string;

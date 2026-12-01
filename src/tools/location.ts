@@ -1,7 +1,7 @@
-import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/server";
-import { err, ok } from "neverthrow";
-import * as z from "zod/v4";
+import { CoercedNumber, strictStruct } from "../utils/schema.js";
+import { registerEffectAppTool } from "../utils/effect-mcp.js";
+import type { McpRegistration } from "../utils/effect-mcp.js";
+import { Schema, Effect, Result } from "effect";
 
 import type { PreferredLocation } from "../domain/shopping.js";
 import type { KrogerClients } from "../services/kroger/client.js";
@@ -50,10 +50,10 @@ export type LocationToolDependencies = {
 };
 
 export function registerLocationTools(
-  server: McpServer,
+  server: McpRegistration,
   { locationClient, preferredLocation: preferredLocationStore }: LocationToolDependencies,
 ): void {
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "search_stores",
     {
@@ -67,73 +67,81 @@ export function registerLocationTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: z
-        .strictObject({
-          zipCode: z
-            .string()
-            .trim()
-            .length(5, { message: "Zip code must be exactly 5 digits" })
-            .optional()
-            .describe("5-digit zip code to search near. Ask the user if you don't know it."),
-          storeId: storeIdSchema
-            .optional()
-            .describe("8-character storeId to look up one store's hours and departments"),
-          limit: z.coerce.number().int().min(1).max(20).optional().default(5),
-          chain: z
-            .string()
-            .optional()
-            .describe(
-              "Only return one banner, e.g. 'QFC' or 'KROGER'. Omit to search every banner.",
-            ),
-        })
-        .refine((input) => Boolean(input.zipCode ?? input.storeId), {
-          message:
-            'Pass zipCode (5 digits) to search, or storeId for one store. Example: {"zipCode":"98105"}',
-        }),
-    },
-    async (input) => {
-      const { storeId, zipCode, limit, chain } = input;
-
-      if (storeId) {
-        return getStoreDetails(storeId);
-      }
-
-      if (!zipCode || !/^\d{5}$/.test(zipCode)) {
-        return toMcpError(
-          validationError('zipCode must be 5 digits. Example: {"zipCode":"98105"}'),
-        );
-      }
-
-      const queryParams: operations["SearchLocations"]["parameters"]["query"] = {
-        "filter.limit": limit,
-        "filter.zipCode.near": zipCode,
-      };
-
-      if (chain) {
-        queryParams["filter.chain"] = chain;
-      }
-
-      const result = await fromApiResponse(
-        () =>
-          locationClient.GET("/v1/locations", {
-            params: { query: queryParams },
+      inputSchema: strictStruct({
+        zipCode: Schema.optional(Schema.Trim.check(Schema.isBetweenLength(5, 5))).pipe(
+          Schema.annotateEncoded({
+            description: "5-digit zip code to search near. Ask the user if you don't know it.",
           }),
-        "search locations",
-      ).map((data) => data?.data ?? []);
-
-      if (result.isErr()) {
-        return toMcpError(result.error);
-      }
-
-      const stores = result.value;
-
-      return {
-        content: [{ type: "text" as const, text: formatStoreListMarkdown(stores) }],
-        ...appResult("search_stores", {
-          stores: stores.map(compactLocation),
-        }),
-      };
+        ),
+        storeId: Schema.optional(storeIdSchema).pipe(
+          Schema.annotateEncoded({
+            description: "8-character storeId to look up one store's hours and departments",
+          }),
+        ),
+        limit: CoercedNumber.check(Schema.isInt())
+          .check(Schema.isGreaterThanOrEqualTo(1))
+          .check(Schema.isLessThanOrEqualTo(20))
+          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 5))),
+        chain: Schema.optional(Schema.String).pipe(
+          Schema.annotateEncoded({
+            description:
+              "Only return one banner, e.g. 'QFC' or 'KROGER'. Omit to search every banner.",
+          }),
+        ),
+      }).check(
+        Schema.makeFilter(
+          (input) =>
+            Boolean(input.zipCode ?? input.storeId) ||
+            'Pass zipCode (5 digits) to search, or storeId for one store. Example: {"zipCode":"98105"}',
+        ),
+      ),
     },
+    (input) =>
+      Effect.gen(function* () {
+        const { storeId, zipCode, limit, chain } = input;
+
+        if (storeId) {
+          return yield* Effect.promise(() => getStoreDetails(storeId));
+        }
+
+        if (!zipCode || !/^\d{5}$/.test(zipCode)) {
+          return yield* Effect.fail(
+            validationError('zipCode must be 5 digits. Example: {"zipCode":"98105"}'),
+          );
+        }
+
+        const queryParams: operations["SearchLocations"]["parameters"]["query"] = {
+          "filter.limit": limit,
+          "filter.zipCode.near": zipCode,
+        };
+
+        if (chain) {
+          queryParams["filter.chain"] = chain;
+        }
+
+        const result = yield* Effect.promise(() =>
+          fromApiResponse(
+            () =>
+              locationClient.GET("/v1/locations", {
+                params: { query: queryParams },
+              }),
+            "search locations",
+          ).then(Result.map((data) => data?.data ?? [])),
+        );
+
+        if (Result.isFailure(result)) {
+          return yield* Effect.fail(result.failure);
+        }
+
+        const stores = result.success;
+
+        return {
+          content: [{ type: "text" as const, text: formatStoreListMarkdown(stores) }],
+          ...appResult("search_stores", {
+            stores: stores.map(compactLocation),
+          }),
+        };
+      }),
   );
 
   async function getStoreDetails(storeId: string) {
@@ -143,21 +151,23 @@ export function registerLocationTools(
           params: { path: { locationId: storeId } },
         }),
       "get location details",
-    ).andThen((data) => {
-      const location = data?.data;
+    ).then(
+      Result.flatMap((data) => {
+        const location = data?.data;
 
-      if (!location) {
-        return err(notFoundError(`No information found for location ID: ${storeId}`));
-      }
+        if (!location) {
+          return Result.fail(notFoundError(`No information found for location ID: ${storeId}`));
+        }
 
-      return ok(location);
-    });
+        return Result.succeed(location);
+      }),
+    );
 
-    if (result.isErr()) {
-      return toMcpError(result.error);
+    if (Result.isFailure(result)) {
+      return toMcpError(result.failure);
     }
 
-    const location = result.value;
+    const location = result.success;
 
     return {
       content: [
@@ -170,7 +180,7 @@ export function registerLocationTools(
     };
   }
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "set_preferred_store",
     {
@@ -184,55 +194,68 @@ export function registerLocationTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: z.object({
-        storeId: storeIdSchema.describe("8-character storeId from search_stores"),
+      inputSchema: Schema.Struct({
+        storeId: storeIdSchema.pipe(
+          Schema.annotateEncoded({ description: "8-character storeId from search_stores" }),
+        ),
       }),
     },
-    async ({ storeId }) => {
-      const result = await fromApiResponse(
-        () =>
-          locationClient.GET("/v1/locations/{locationId}", {
-            params: { path: { locationId: storeId } },
+    ({ storeId }) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          fromApiResponse(
+            () =>
+              locationClient.GET("/v1/locations/{locationId}", {
+                params: { path: { locationId: storeId } },
+              }),
+            "get location details",
+          ).then((response) => {
+            if (Result.isFailure(response)) {
+              return Result.fail(response.failure);
+            }
+
+            const data = response.success;
+
+            const location = data?.data;
+
+            if (!location) {
+              return Result.fail(notFoundError(`No information found for location ID: ${storeId}`));
+            }
+
+            const preferredLocation: PreferredLocation = {
+              locationId: location.locationId ?? "",
+              locationName: location.name ?? "",
+              address:
+                `${location.address?.addressLine1 ?? ""}, ${location.address?.city ?? ""}, ${location.address?.state ?? ""} ${location.address?.zipCode ?? ""}`.trim(),
+              chain: location.chain ?? "",
+              setAt: new Date().toISOString(),
+            };
+
+            return safeStorage(
+              () => preferredLocationStore.set(preferredLocation),
+              "save preferred location",
+            ).then(
+              Result.map(() =>
+                Object.assign(
+                  {
+                    content: [
+                      {
+                        type: "text" as const,
+                        text: `Preferred location set successfully:\n\n${formatPreferredLocationCompact(preferredLocation)}`,
+                      },
+                    ],
+                  },
+                  appResult("set_preferred_store", {
+                    store: preferredLocation,
+                    actionDetail: `Preferred store set to ${preferredLocation.locationName}`,
+                  }),
+                ),
+              ),
+            );
           }),
-        "get location details",
-      ).andThen((data) => {
-        const location = data?.data;
-
-        if (!location) {
-          return err(notFoundError(`No information found for location ID: ${storeId}`));
-        }
-
-        const preferredLocation: PreferredLocation = {
-          locationId: location.locationId ?? "",
-          locationName: location.name ?? "",
-          address:
-            `${location.address?.addressLine1 ?? ""}, ${location.address?.city ?? ""}, ${location.address?.state ?? ""} ${location.address?.zipCode ?? ""}`.trim(),
-          chain: location.chain ?? "",
-          setAt: new Date().toISOString(),
-        };
-
-        return safeStorage(
-          () => preferredLocationStore.set(preferredLocation),
-          "save preferred location",
-        ).map(() =>
-          Object.assign(
-            {
-              content: [
-                {
-                  type: "text" as const,
-                  text: `Preferred location set successfully:\n\n${formatPreferredLocationCompact(preferredLocation)}`,
-                },
-              ],
-            },
-            appResult("set_preferred_store", {
-              store: preferredLocation,
-              actionDetail: `Preferred store set to ${preferredLocation.locationName}`,
-            }),
-          ),
         );
-      });
 
-      return result.isOk() ? result.value : toMcpError(result.error);
-    },
+        return Result.isSuccess(result) ? result.success : toMcpError(result.failure);
+      }),
   );
 }

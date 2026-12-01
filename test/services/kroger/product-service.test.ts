@@ -1,7 +1,10 @@
+import { Result } from "effect";
 import { productClientWith, type ProductRequest } from "@test/kroger-clients.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { KrogerClients } from "@/services/kroger/client.js";
+import type { AppError } from "@/errors.js";
+
 import type { components as ProductComponents } from "@/services/kroger/product.js";
 
 import { ProductService } from "@/services/kroger/product-service.js";
@@ -36,8 +39,8 @@ describe("ProductService.getProduct", () => {
 
     const result = await service.getProduct("0001111041700");
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toEqual(product);
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toEqual(product);
   });
 
   it("passes locationId as filter.locationId when provided", async () => {
@@ -69,9 +72,9 @@ describe("ProductService.getProduct", () => {
 
     const result = await service.getProduct("0009999999999");
 
-    expect(result.isErr()).toBe(true);
-    expect(result._unsafeUnwrapErr().type).toBe("NOT_FOUND");
-    expect(result._unsafeUnwrapErr().message).toContain("0009999999999");
+    expect(Result.isFailure<unknown, AppError>(result)).toBe(true);
+    expect(Result.getOrThrow(Result.flip(result)).type).toBe("NOT_FOUND");
+    expect(Result.getOrThrow(Result.flip(result)).message).toContain("0009999999999");
   });
 
   it("returns Err API_ERROR when the API call fails", async () => {
@@ -84,8 +87,8 @@ describe("ProductService.getProduct", () => {
 
     const result = await service.getProduct("0001111041700");
 
-    expect(result.isErr()).toBe(true);
-    expect(result._unsafeUnwrapErr().type).toBe("API_ERROR");
+    expect(Result.isFailure<unknown, AppError>(result)).toBe(true);
+    expect(Result.getOrThrow(Result.flip(result)).type).toBe("API_ERROR");
   });
 });
 
@@ -156,8 +159,10 @@ describe("ProductService catalog budget", () => {
     const names = await service.enrichProductNames(upcs);
 
     for (const result of [exact, text, names]) {
-      expect(result.isErr()).toBe(true);
-      expect(result._unsafeUnwrapErr().type).toBe("VALIDATION_ERROR");
+      expect(Result.isFailure<unknown, AppError>(result)).toBe(true);
+      expect(Result.getOrThrow(Result.flip<unknown, AppError>(result)).type).toBe(
+        "VALIDATION_ERROR",
+      );
     }
 
     expect(get).not.toHaveBeenCalled();
@@ -188,7 +193,7 @@ describe("ProductService catalog budget", () => {
       },
     );
 
-    expect(resolved._unsafeUnwrap()).toMatchObject({
+    expect(Result.getOrThrow(resolved)).toMatchObject({
       results: [
         { term: "bread", status: "success", products: [] },
         { term: "0001111041700", status: "success", products: [makeProduct()] },
@@ -239,7 +244,7 @@ describe("ProductService catalog budget", () => {
 
     const result = await service.resolveProducts(terms, { limitPerTerm: 5 });
 
-    expect(result._unsafeUnwrap().results).toHaveLength(40);
+    expect(Result.getOrThrow(result).results).toHaveLength(40);
     expect(get).toHaveBeenCalledTimes(40);
     expect(peak).toBe(5);
   });
@@ -280,7 +285,7 @@ describe("ProductService catalog budget", () => {
 
     const result = await service.enrichProductNames(upcs);
 
-    expect(result._unsafeUnwrap()).toEqual([
+    expect(Result.getOrThrow(result)).toEqual([
       null,
       null,
       ...upcs.slice(2).map((upc) => upc.padStart(13, "0")),
@@ -307,7 +312,7 @@ describe("ProductService catalog budget", () => {
       limitPerTerm: 5,
     });
 
-    expect(result._unsafeUnwrap().results).toMatchObject([
+    expect(Result.getOrThrow(result).results).toMatchObject([
       { status: "failed", error: { type: "NETWORK_ERROR" } },
       { status: "success", products: [makeProduct()] },
     ]);

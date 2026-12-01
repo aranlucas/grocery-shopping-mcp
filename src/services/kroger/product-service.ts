@@ -1,4 +1,4 @@
-import { type Result, type ResultAsync, err, ok } from "neverthrow";
+import { Result } from "effect";
 
 import type { AppError } from "../../errors.js";
 import type { KrogerClients } from "./client.js";
@@ -32,7 +32,7 @@ type Product = ProductComponents["schemas"]["products.productModel"];
 export class ProductService {
   constructor(private productClient: KrogerClients["productClient"]) {}
 
-  getProduct(upc: string, locationId?: string): ResultAsync<Product, AppError> {
+  getProduct(upc: string, locationId?: string): Promise<Result.Result<Product, AppError>> {
     const queryParams: Record<string, string> = {};
 
     if (locationId) {
@@ -45,24 +45,26 @@ export class ProductService {
           params: { path: { id: upc }, query: queryParams },
         }),
       "get product details",
-    ).andThen((data) => {
-      const product = data?.data;
+    ).then(
+      Result.flatMap((data) => {
+        const product = data?.data;
 
-      if (!product) {
-        return err(notFoundError(`No information found for UPC: ${upc}`));
-      }
+        if (!product) {
+          return Result.fail(notFoundError(`No information found for UPC: ${upc}`));
+        }
 
-      return ok(product);
-    });
+        return Result.succeed(product);
+      }),
+    );
   }
 
   async resolveProducts(
     terms: string[],
     params: ProductSearchOptions,
     onComplete?: (completed: number, total: number) => Promise<void> | void,
-  ): Promise<Result<ResolvedProducts, AppError>> {
+  ): Promise<Result.Result<ResolvedProducts, AppError>> {
     if (terms.length > MAX_CATALOG_REQUESTS) {
-      return err(
+      return Result.fail(
         validationError(
           `Maximum ${MAX_CATALOG_REQUESTS} product requests per call. Split the request into smaller batches.`,
         ),
@@ -72,7 +74,7 @@ export class ProductService {
     const normalized = terms.map(normalizeProductTerm);
 
     if (normalized.filter((term) => !isUpcTerm(term)).length > MAX_TEXT_TERMS) {
-      return err(validationError(`Maximum ${MAX_TEXT_TERMS} text search terms per call.`));
+      return Result.fail(validationError(`Maximum ${MAX_TEXT_TERMS} text search terms per call.`));
     }
 
     const uniqueTerms = [...new Set(normalized)];
@@ -84,14 +86,14 @@ export class ProductService {
       let result: ProductSearchResult;
 
       if (exactUpcs.has(term)) {
-        result = (await this.getProduct(term, params.locationId)).match(
-          (product) => ({
+        result = Result.match(await this.getProduct(term, params.locationId), {
+          onSuccess: (product) => ({
             ...request,
             status: "success" as const,
             products: [product],
           }),
-          (error) => ({ ...request, status: "failed" as const, error }),
-        );
+          onFailure: (error) => ({ ...request, status: "failed" as const, error }),
+        });
       } else {
         [result] = await searchProductsForTerms(this.productClient, [request], params);
       }
@@ -107,13 +109,13 @@ export class ProductService {
       return result;
     });
 
-    return ok({ results, exactUpcs });
+    return Result.succeed({ results, exactUpcs });
   }
 
   async enrichProductNames(
     upcs: string[],
     locationId?: string,
-  ): Promise<Result<Array<string | null>, AppError>> {
+  ): Promise<Result.Result<Array<string | null>, AppError>> {
     const normalized = upcs.map((upc) => upc.trim().padStart(13, "0"));
 
     const resolved = await this.resolveProducts(normalized, {
@@ -121,7 +123,7 @@ export class ProductService {
       limitPerTerm: 1,
     });
 
-    return resolved.map(({ results }) => {
+    return Result.map(resolved, ({ results }) => {
       const names = new Map(
         results.map((result) => [
           result.term,
@@ -134,9 +136,11 @@ export class ProductService {
   }
 
   async enrichProductName(upc: string, locationId?: string): Promise<string | null> {
-    return this.getProduct(upc, locationId).match(
-      (product) => product.description ?? null,
-      () => null,
+    return this.getProduct(upc, locationId).then(
+      Result.match({
+        onSuccess: (product) => product.description ?? null,
+        onFailure: () => null,
+      }),
     );
   }
 }

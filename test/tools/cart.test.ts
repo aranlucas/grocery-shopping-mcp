@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import {
   type TestToolResult,
   type TestToolHandler as ToolHandler,
@@ -15,7 +16,7 @@ function parseAppResult(result: TestToolResult) {
 }
 
 import { cartOperationStore } from "@test/cart-operation-store.js";
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpRegistration } from "@/utils/effect-mcp.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { KrogerClients } from "@/services/kroger/client.js";
@@ -104,8 +105,11 @@ function isErrorResult(result: TestToolResult): boolean {
   return result.isError;
 }
 
-const cartResultSchema = z.custom<z.output<typeof appPayloadSchemas.add_shopping_list_to_cart>>(
-  (value) => appPayloadSchemas.add_shopping_list_to_cart.safeParse(value).success,
+const cartResultSchema = z.custom<(typeof appPayloadSchemas.add_shopping_list_to_cart)["Type"]>(
+  (value) =>
+    Result.isSuccess(
+      Schema.decodeUnknownResult(appPayloadSchemas.add_shopping_list_to_cart)(value),
+    ),
 );
 
 function structuredContent(result: TestToolResult) {
@@ -266,7 +270,7 @@ function makeContext(
   return { context, putCalls, getCalls };
 }
 
-function registerCartTools(server: McpServer, context: CartToolContext) {
+function registerCartTools(server: McpRegistration, context: CartToolContext) {
   registerCartToolsImpl(server, {
     carts: context.carts,
     cartClient: context.cartClient,
@@ -570,7 +574,7 @@ describe("add_shopping_list_to_cart tool", () => {
       registerCartTools(context.server, context);
       const handler = getCapturedHandler("add_shopping_list_to_cart");
 
-      const parsed = addShoppingListToCartInputSchema.parse({
+      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         storeId: LOCATION_ID,
         modality: "delivery",
@@ -592,7 +596,7 @@ describe("add_shopping_list_to_cart tool", () => {
       registerCartTools(context.server, context);
       const handler = getCapturedHandler("add_shopping_list_to_cart");
 
-      const parsed = addShoppingListToCartInputSchema.parse({
+      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         storeId: LOCATION_ID,
       });
@@ -656,7 +660,7 @@ describe("add_shopping_list_to_cart tool", () => {
       registerCartTools(context.server, context);
       const handler = getCapturedHandler("add_shopping_list_to_cart");
 
-      const parsed = addShoppingListToCartInputSchema.parse({
+      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
         items: [{ upc: "0001111042578", quantity: 3 }],
       });
 
@@ -726,7 +730,7 @@ describe("add_shopping_list_to_cart tool", () => {
       registerCartTools(context.server, context);
       const handler = getCapturedHandler("add_shopping_list_to_cart");
 
-      const parsed = addShoppingListToCartInputSchema.parse({
+      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
         items: [{ upc: "0001111042578", quantity: 3 }],
       });
 
@@ -1139,49 +1143,49 @@ describe("view_cart tool", () => {
 describe("addShoppingListToCartInputSchema", () => {
   describe("listId / items", () => {
     it("rejects when neither listId nor items is provided", () => {
-      const result = addShoppingListToCartInputSchema.safeParse({});
-      expect(result.success).toBe(false);
+      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({});
+      expect(Result.isSuccess(result)).toBe(false);
     });
 
     it("accepts both listId and items; the saved list wins in the handler", () => {
-      const result = addShoppingListToCartInputSchema.safeParse({
+      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         items: [{ upc: "0001111042578" }],
       });
 
-      expect(result.success).toBe(true);
+      expect(Result.isSuccess(result)).toBe(true);
     });
 
     it("accepts items alone", () => {
-      const result = addShoppingListToCartInputSchema.safeParse({
+      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
         items: [{ upc: "0001111042578", quantity: 2 }],
       });
 
-      expect(result.success).toBe(true);
+      expect(Result.isSuccess(result)).toBe(true);
     });
   });
 
   describe("storeId validation", () => {
     it("rejects a storeId shorter than 8 characters", () => {
-      const result = addShoppingListToCartInputSchema.safeParse({
+      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         storeId: "7050084",
       });
 
-      expect(result.success).toBe(false);
+      expect(Result.isSuccess(result)).toBe(false);
     });
 
     it("rejects a storeId longer than 8 characters", () => {
-      const result = addShoppingListToCartInputSchema.safeParse({
+      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         storeId: "705008470",
       });
 
-      expect(result.success).toBe(false);
+      expect(Result.isSuccess(result)).toBe(false);
     });
 
     it("trims whitespace from storeId", () => {
-      const result = addShoppingListToCartInputSchema.parse({
+      const result = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         storeId: `  ${LOCATION_ID}  `,
       });

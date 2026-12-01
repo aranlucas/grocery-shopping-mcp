@@ -40,7 +40,6 @@ import type {
   UpdateInventoryArgs,
   UpdateShoppingListArgs,
 } from "../../src/tools/tool-types.js";
-import type { z } from "zod/v4";
 import type {
   getMealPlanInputSchema,
   updateMealPlanInputSchema,
@@ -50,9 +49,9 @@ import type {
 export type { AddShoppingListToCartArgs };
 
 export type ToolCall =
-  | { name: "get_meal_plan"; arguments: z.input<typeof getMealPlanInputSchema> }
-  | { name: "update_meal_plan"; arguments: z.input<typeof updateMealPlanInputSchema> }
-  | { name: "prepare_meal_plan"; arguments: z.input<typeof prepareMealPlanInputSchema> }
+  | { name: "get_meal_plan"; arguments: (typeof getMealPlanInputSchema)["Encoded"] }
+  | { name: "update_meal_plan"; arguments: (typeof updateMealPlanInputSchema)["Encoded"] }
+  | { name: "prepare_meal_plan"; arguments: (typeof prepareMealPlanInputSchema)["Encoded"] }
   | { name: "add_shopping_list_to_cart"; arguments: AddShoppingListToCartArgs }
   | { name: "create_shopping_list"; arguments: CreateShoppingListArgs }
   | { name: "get_shopping_list"; arguments: GetShoppingListArgs }

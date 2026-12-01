@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { productClientWith } from "@test/kroger-clients.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -59,7 +60,7 @@ function options(result: Awaited<ReturnType<ReturnType<typeof getCapturedHandler
     "dev.aranlucas/view": "search_products",
   });
 
-  return appPayloadSchemas.search_products.parse(result.structuredContent);
+  return Schema.decodeUnknownSync(appPayloadSchemas.search_products)(result.structuredContent);
 }
 
 describe("shop_for_items product options", () => {
@@ -261,13 +262,15 @@ describe("shop_for_items product options", () => {
 
   it("rejects the retired addToCart input instead of silently ignoring it", () => {
     expect(
-      shopForItemsInputSchema.safeParse({
-        items: [{ name: "milk" }],
-        addToCart: true,
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(shopForItemsInputSchema)({
+          items: [{ name: "milk" }],
+          addToCart: true,
+        }),
+      ),
     ).toBe(false);
     expect(
-      shopForItemsInputSchema.parse({
+      Schema.decodeUnknownSync(shopForItemsInputSchema)({
         items: [{ name: " milk ", quantity: "2" }],
       }),
     ).toEqual({ items: [{ name: "milk", quantity: 2 }], modality: "PICKUP" });

@@ -1,6 +1,7 @@
-import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
+import { CoercedNumber } from "../utils/schema.js";
+import { registerEffectAppTool } from "../utils/effect-mcp.js";
+import type { McpRegistration } from "../utils/effect-mcp.js";
+import { Schema, Effect } from "effect";
 
 import type { QfcDealsApiResponse } from "../services/weekly-deals/schema.js";
 import { WEEKLY_DEALS_FETCH, type WeeklyDealsLoader } from "../services/weekly-deals/service.js";
@@ -12,7 +13,7 @@ import {
 } from "../services/weekly-deals/format.js";
 import { DEAL_CATEGORIES, classifyDealCategory } from "../utils/deal-category.js";
 import { formatWeeklyDealsMarkdown } from "../utils/format-response.js";
-import { toMcpError } from "../utils/mcp-result.js";
+import { fromResult } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
 
@@ -23,10 +24,10 @@ export type WeeklyDealsToolDependencies = {
 };
 
 export function registerWeeklyDealsTools(
-  server: McpServer,
+  server: McpRegistration,
   { loadWeeklyDeals }: WeeklyDealsToolDependencies,
 ): void {
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "get_weekly_deals",
     {
@@ -40,47 +41,45 @@ export function registerWeeklyDealsTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: z.object({
-        storeId: storeIdSchema
-          .optional()
-          .describe(
-            "8-character storeId from search_stores. Uses your preferred store if omitted.",
+      inputSchema: Schema.Struct({
+        storeId: Schema.optional(storeIdSchema).pipe(
+          Schema.annotateEncoded({
+            description:
+              "8-character storeId from search_stores. Uses your preferred store if omitted.",
+          }),
+        ),
+        limit: CoercedNumber.check(Schema.isInt())
+          .check(Schema.isGreaterThanOrEqualTo(1))
+          .check(Schema.isLessThanOrEqualTo(50))
+          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 15)))
+          .pipe(Schema.annotateEncoded({ description: "Number of deals per page (1-50)" })),
+        offset: CoercedNumber.check(Schema.isInt())
+          .check(Schema.isGreaterThanOrEqualTo(0))
+          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 0)))
+          .pipe(
+            Schema.annotateEncoded({
+              description: "Deals to skip; pass the nextOffset from the previous page",
+            }),
           ),
-        limit: z.coerce
-          .number()
-          .int()
-          .min(1)
-          .max(50)
-          .optional()
-          .default(15)
-          .describe("Number of deals per page (1-50)"),
-        offset: z.coerce
-          .number()
-          .int()
-          .min(0)
-          .optional()
-          .default(0)
-          .describe("Deals to skip; pass the nextOffset from the previous page"),
       }),
     },
-    async ({ storeId, limit, offset }, requestContext) => {
-      // Always load the shared cache entry (item flags and meal planning read
-      // it too); `limit` only trims what is shown.
-      const result = await loadWeeklyDeals({
-        storeId,
-        ...WEEKLY_DEALS_FETCH,
-        signal: requestContext.mcpReq.signal,
-      });
+    ({ storeId, limit, offset }, requestContext) =>
+      Effect.gen(function* () {
+        // Always load the shared cache entry (item flags and meal planning read
+        // it too); `limit` only trims what is shown.
+        const { data, cacheState } = yield* fromResult(() =>
+          loadWeeklyDeals({
+            storeId,
+            ...WEEKLY_DEALS_FETCH,
+            signal: requestContext.signal,
+          }),
+        );
 
-      if (result.isErr()) {
-        return toMcpError(result.error);
-      }
-
-      return formatWeeklyDealsToolResponse(result.value.data, result.value.cacheState, {
-        limit,
-        offset,
-      });
-    },
+        return formatWeeklyDealsToolResponse(data, cacheState, {
+          limit,
+          offset,
+        });
+      }),
   );
 }
 

@@ -1,15 +1,14 @@
 import * as Sentry from "@sentry/cloudflare";
-import { hostHeaderValidation } from "@modelcontextprotocol/hono";
-import { createMcpHandler } from "agents/mcp/server";
 import { createMcpProtectedRequestHandler } from "@better-auth/mcp";
 import { createResourceServerChallenge, metadataResponse } from "@better-auth/oauth-provider";
 import { parseAccessTokenAuthorization } from "better-auth/oauth2";
 import { APIError } from "better-call";
-import { Hono, type Context } from "hono";
-import { cors } from "hono/cors";
+import { Cause, Context, Effect, ErrorReporter, Layer } from "effect";
+import { McpProtocol, McpServer } from "effect/ai";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import type { AppEnv } from "./env.js";
-import { buildServer } from "./composition.js";
+import { buildServer, SERVER_INFO, SERVER_OPTIONS, type ShoppingRequest } from "./composition.js";
 import { krogerToken } from "./services/kroger-token.js";
 import {
   authSettings,
@@ -18,7 +17,13 @@ import {
   mcpSettings,
 } from "./services/better-auth.js";
 
-type WorkerEnv = { Bindings: AppEnv };
+class WorkerBindings extends Context.Service<WorkerBindings, AppEnv>()("shopping/WorkerBindings") {}
+
+type BackgroundTask = (promise: Promise<unknown>) => void;
+
+const WaitUntil = Context.Reference<BackgroundTask | null>("shopping/WaitUntil", {
+  defaultValue: () => null,
+});
 
 const INVALID_ACCESS_TOKEN = "The MCP access token is invalid or expired.";
 const RECONNECT_KROGER = "Sign in again to reconnect Kroger.";
@@ -64,54 +69,51 @@ function unauthorized(resource: string, message: string) {
   );
 }
 
-/** Better Auth owns OAuth issuance; this Worker only validates resource tokens. */
-export const app = new Hono<WorkerEnv>();
+const landing = HttpRouter.add(
+  "GET",
+  "/",
+  HttpServerResponse.text(
+    "Shopping MCP: connect your AI client to /mcp and sign in to link Kroger.",
+  ),
+);
 
-const metadataPaths = [
-  "/.well-known/oauth-protected-resource",
-  "/.well-known/oauth-protected-resource/mcp",
-];
+const discovery = Effect.gen(function* () {
+  const env = yield* WorkerBindings;
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const headers = { "Access-Control-Allow-Origin": "*" };
 
-app.on("ALL", metadataPaths, cors({ allowMethods: ["GET", "HEAD", "OPTIONS"] }));
+  if (request.method === "OPTIONS") {
+    return HttpServerResponse.empty({
+      status: 204,
+      headers: { ...headers, "Access-Control-Allow-Methods": "GET,HEAD,OPTIONS" },
+    });
+  }
 
-app.on("GET", metadataPaths, (c) => {
-  const settings = authSettings(c.env);
-  const resource = mcpSettings(c.env).resource;
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return HttpServerResponse.empty({ status: 404 });
+  }
 
-  return metadataResponse({
-    resource,
+  const settings = authSettings(env);
+
+  const response = metadataResponse({
+    resource: mcpSettings(env).resource,
     authorization_servers: [settings.issuer],
     scopes_supported: ["mcp:tools"],
     bearer_methods_supported: ["header"],
   });
+
+  response.headers.set("Access-Control-Allow-Origin", "*");
+
+  return HttpServerResponse.fromWeb(response);
 });
 
-app.use("/mcp", async (c: Context<WorkerEnv, "/mcp">, next) => {
-  const settings = mcpSettings(c.env);
-  const origin = c.req.header("Origin");
+async function authorize(env: AppEnv, request: Request): Promise<ShoppingRequest | Response> {
+  const resource = env.MCP_RESOURCE_URL;
+  const options = accessTokenOptions(env, resource);
+  const authorization = parseAccessTokenAuthorization(request.headers.get("Authorization"));
+  let shopper: ShoppingRequest | undefined;
 
-  if (origin !== undefined && !settings.allowedOrigins.includes(origin)) {
-    return c.text("Origin not allowed", 403);
-  }
-
-  return hostHeaderValidation([new URL(settings.resource).hostname])(c, next);
-});
-
-app.use(
-  "/mcp",
-  cors({
-    origin: (origin) => origin,
-    allowMethods: ["POST", "OPTIONS"],
-    exposeHeaders: ["WWW-Authenticate"],
-  }),
-);
-
-app.post("/mcp", async (c) => {
-  const resource = c.env.MCP_RESOURCE_URL;
-  const options = accessTokenOptions(c.env, resource);
-  const authorization = parseAccessTokenAuthorization(c.req.header("Authorization"));
-
-  const protectedHandler = createMcpProtectedRequestHandler(
+  const verify = createMcpProtectedRequestHandler(
     {
       issuer: options.verifyOptions.issuer,
       audience: options.verifyOptions.audience,
@@ -126,58 +128,142 @@ app.post("/mcp", async (c) => {
         return unauthorized(resource, INVALID_ACCESS_TOKEN);
       }
 
-      const token = await krogerToken(c.env, identity.props.subject);
+      const token = await krogerToken(env, identity.props.subject);
 
       if (!token) {
         return unauthorized(resource, RECONNECT_KROGER);
       }
 
-      const props = { id: identity.props.id, ...token };
+      shopper = {
+        props: { id: identity.props.id, ...token },
+        clientId: identity.clientId,
+        signal: verifiedRequest.signal,
+      };
 
-      const handler = createMcpHandler(
-        (requestContext) =>
-          buildServer(c.env, requestContext, (promise) => c.executionCtx.waitUntil(promise)),
-        {
-          authContext: { props },
-          legacy: "reject",
-          allowedHostnames: [new URL(c.env.MCP_RESOURCE_URL).hostname],
-          allowedOriginHostnames: mcpSettings(c.env).allowedOrigins.map(
-            (origin) => new URL(origin).hostname,
-          ),
-        },
-      );
-
-      return handler.fetch(verifiedRequest, {
-        authInfo: {
-          token: authorization.token,
-          clientId: identity.clientId,
-          scopes: identity.scope,
-          expiresAt: identity.expiresAt,
-          resource: new URL(c.env.MCP_RESOURCE_URL),
-        },
-      });
+      return new Response(null, { status: 204 });
     },
   );
 
-  const response = await protectedHandler(c.req.raw);
+  const response = await verify(request);
 
-  // Better Auth supplies discovery for a 401, but does not distinguish a rejected bearer token.
-  return authorization?.scheme === "Bearer" && authorization.token
-    ? withInvalidTokenChallenge(response, INVALID_ACCESS_TOKEN)
-    : response;
+  return (
+    shopper ??
+    (authorization?.scheme === "Bearer" && authorization.token
+      ? withInvalidTokenChallenge(response, INVALID_ACCESS_TOKEN)
+      : response)
+  );
+}
+
+const mcp = Effect.gen(function* () {
+  const env = yield* WorkerBindings;
+  const incoming = yield* HttpServerRequest.HttpServerRequest;
+  const settings = mcpSettings(env);
+  const origin = incoming.headers.origin;
+  const resource = new URL(settings.resource);
+  const request = yield* HttpServerRequest.toWeb(incoming);
+
+  if (origin !== undefined && !settings.allowedOrigins.includes(origin)) {
+    return HttpServerResponse.text("Origin not allowed", { status: 403 });
+  }
+
+  if ((incoming.headers.host ?? new URL(request.url).host) !== resource.host) {
+    return HttpServerResponse.text("Host not allowed", { status: 403 });
+  }
+
+  const headers: Record<string, string> =
+    origin === undefined
+      ? {}
+      : {
+          "Access-Control-Allow-Origin": origin,
+          Vary: "Origin",
+        };
+
+  if (incoming.method === "OPTIONS") {
+    const requestedHeaders = incoming.headers["access-control-request-headers"];
+
+    const preflight = new Headers(headers);
+    preflight.set("Access-Control-Allow-Methods", "POST,OPTIONS");
+
+    if (requestedHeaders) {
+      preflight.set("Access-Control-Allow-Headers", requestedHeaders);
+      preflight.append("Vary", "Access-Control-Request-Headers");
+    }
+
+    return HttpServerResponse.empty({ status: 204, headers: preflight });
+  }
+
+  const corsHeaders = { ...headers, "Access-Control-Expose-Headers": "WWW-Authenticate" };
+
+  if (incoming.method !== "POST") {
+    return HttpServerResponse.empty({ status: 404, headers: corsHeaders });
+  }
+
+  const shopper = yield* Effect.promise(() => authorize(env, request));
+
+  if (shopper instanceof Response) {
+    return HttpServerResponse.setHeaders(HttpServerResponse.fromWeb(shopper), corsHeaders);
+  }
+
+  const waitUntil = yield* WaitUntil;
+  const registrations = yield* buildServer(env, shopper, waitUntil ?? undefined);
+  const router = yield* HttpRouter.make;
+  yield* Layer.build(
+    McpServer.layerHttpRequestScoped({
+      ...SERVER_INFO,
+      ...SERVER_OPTIONS,
+      path: "/mcp",
+      protocols: [McpProtocol.v2026_07_28],
+      allowedOrigins: settings.allowedOrigins,
+      registrations: registrations.layer(),
+    }).pipe(Layer.provide(Layer.succeed(HttpRouter.HttpRouter, router))),
+  );
+
+  return HttpServerResponse.setHeaders(yield* router.asHttpEffect(), corsHeaders);
 });
 
-app.get("/", (c) =>
-  c.text("Shopping MCP: connect your AI client to /mcp and sign in to link Kroger."),
-);
+const reportFailure = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  Effect.catchCause(program, (cause) =>
+    Effect.sync(() => {
+      console.error("Shopping request failed", Cause.pretty(cause));
 
-app.onError((error, c) => {
-  Sentry.captureException(error);
+      Sentry.captureException(Cause.squash(cause));
 
-  return c.json({ error: "service_unavailable" }, 503);
-});
+      return HttpServerResponse.jsonUnsafe({ error: "service_unavailable" }, { status: 503 });
+    }),
+  );
+
+const mcpReporter = ErrorReporter.layer([
+  ErrorReporter.make(({ error }) => {
+    console.error("MCP handler failed", error);
+    Sentry.captureException(error);
+  }),
+]);
+
+const handle = HttpRouter.toWebHandler(
+  Layer.mergeAll(
+    landing,
+    HttpRouter.add("*", "/.well-known/oauth-protected-resource", reportFailure(discovery)),
+    HttpRouter.add("*", "/.well-known/oauth-protected-resource/mcp", reportFailure(discovery)),
+    HttpRouter.add("*", "/mcp", reportFailure(mcp)),
+  ).pipe(Layer.provideMerge(mcpReporter)),
+  { disableLogger: true, routerConfig: { ignoreTrailingSlash: false, caseSensitive: true } },
+).handler;
+
+export const app = {
+  request(path: string, init: RequestInit | undefined, env: AppEnv) {
+    return fetch(new Request(new URL(path, env.MCP_RESOURCE_URL), init), env);
+  },
+};
+
+function fetch(request: Request, env: AppEnv, execution?: ExecutionContext) {
+  const services = Context.make(WorkerBindings, env).pipe(
+    Context.add(WaitUntil, execution ? (promise) => execution.waitUntil(promise) : null),
+  );
+
+  return handle(request, services);
+}
 
 export default Sentry.withSentry(
   (env: AppEnv) => ({ dsn: env.SENTRY_DSN, enabled: Boolean(env.SENTRY_DSN) }),
-  { fetch: app.fetch } satisfies ExportedHandler<AppEnv>,
+  { fetch } satisfies ExportedHandler<AppEnv>,
 );

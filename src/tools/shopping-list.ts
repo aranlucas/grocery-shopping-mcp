@@ -1,7 +1,7 @@
-import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/server";
-import { ok, type Result, type ResultAsync } from "neverthrow";
-import * as z from "zod/v4";
+import { CoercedNumber, strictStruct } from "../utils/schema.js";
+import { registerEffectAppTool } from "../utils/effect-mcp.js";
+import type { McpRegistration } from "../utils/effect-mcp.js";
+import { Schema, Effect, Result } from "effect";
 
 import type { AppError } from "../errors.js";
 import type { ShoppingList, ShoppingListItem, ShoppingListSummary } from "../domain/shopping.js";
@@ -21,7 +21,6 @@ import type {
 import { getProps } from "../utils/request-identity.js";
 import { safeResolveLocationId } from "../utils/resolve-location.js";
 import { safeStorage } from "../utils/result.js";
-import { toMcpError } from "../utils/mcp-result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flags.js";
 import { MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
@@ -31,79 +30,106 @@ import { textResult } from "./types.js";
  * One item to write to a list. Exact matches use a normalized UPC.
  * Free-form ingredients can use productName alone.
  */
-export const shoppingListItemInputSchema = z
-  .strictObject({
-    upc: upcSchema.optional().describe("13-digit UPC from search_products"),
-    productName: z.string().trim().min(1).max(200).optional(),
-    quantity: z
-      .union([z.number(), z.string().trim().min(1)])
-      .pipe(z.coerce.number<string | number>().positive().max(999))
-      .default(1)
-      .describe("Whole packages for matched products"),
-    notes: z.string().max(500).optional(),
-    price: z.coerce.number().min(0).max(10_000).optional().describe("Unit price, if known"),
-  })
-  .refine(hasValidPackageCount, { message: PACKAGE_COUNT_MESSAGE, path: ["quantity"] })
-  .refine((item) => Boolean(item.upc ?? item.productName), {
-    message: "Each item needs a UPC or a productName.",
-  });
+export const shoppingListItemInputSchema = strictStruct({
+  upc: Schema.optional(upcSchema).pipe(
+    Schema.annotateEncoded({ description: "13-digit UPC from search_products" }),
+  ),
+  productName: Schema.optional(
+    Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
+  ),
+  quantity: Schema.Union([Schema.Finite, Schema.Trim.check(Schema.isMinLength(1))])
+    .pipe(
+      Schema.decodeTo(
+        CoercedNumber.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(999)),
+      ),
+    )
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 1)))
+    .pipe(Schema.annotateEncoded({ description: "Whole packages for matched products" })),
+  notes: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  price: Schema.optional(
+    CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(10_000)),
+  ).pipe(Schema.annotateEncoded({ description: "Unit price, if known" })),
+})
+  .check(Schema.makeFilter((value) => hasValidPackageCount(value) || PACKAGE_COUNT_MESSAGE))
+  .check(
+    Schema.makeFilter(
+      (item) => Boolean(item.upc ?? item.productName) || "Each item needs a UPC or a productName.",
+    ),
+  );
 
-const listIdSchema = z.string().trim().min(1);
+const listIdSchema = Schema.Trim.check(Schema.isMinLength(1));
 
-const itemIdSchema = z.string().trim().min(1);
+const itemIdSchema = Schema.Trim.check(Schema.isMinLength(1));
 
-export const createShoppingListInputSchema = z.object({
-  name: z.string().min(1).max(200).describe("List label, e.g. 'Tuesday dinner'."),
-  items: z
-    .array(shoppingListItemInputSchema)
-    .min(1, { message: "Shopping list must include at least one item" })
-    .max(MAX_CATALOG_REQUESTS),
+export const createShoppingListInputSchema = Schema.Struct({
+  name: Schema.String.check(Schema.isMinLength(1))
+    .check(Schema.isMaxLength(200))
+    .pipe(Schema.annotateEncoded({ description: "List label, e.g. 'Tuesday dinner'." })),
+  items: Schema.mutable(Schema.Array(shoppingListItemInputSchema))
+    .check(Schema.isMinLength(1, { message: "Shopping list must include at least one item" }))
+    .check(Schema.isMaxLength(MAX_CATALOG_REQUESTS)),
 });
 
-const shoppingListItemChangeSchema = z.strictObject({
-  upc: upcSchema.optional().describe("Selected UPC from shop_for_items or search_products"),
+const shoppingListItemChangeSchema = strictStruct({
+  upc: Schema.optional(upcSchema).pipe(
+    Schema.annotateEncoded({ description: "Selected UPC from shop_for_items or search_products" }),
+  ),
   itemId: itemIdSchema,
-  productName: z.string().trim().min(1).max(200).optional(),
-  quantity: z
-    .union([z.number(), z.string().trim().min(1)])
-    .pipe(z.coerce.number<string | number>().min(0).max(999))
-    .optional()
-    .describe("0 removes the item"),
-  notes: z.string().max(500).optional(),
-  checked: z.boolean().optional(),
+  productName: Schema.optional(
+    Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
+  ),
+  quantity: Schema.optional(
+    Schema.Union([Schema.Finite, Schema.Trim.check(Schema.isMinLength(1))]).pipe(
+      Schema.decodeTo(
+        CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(
+          Schema.isLessThanOrEqualTo(999),
+        ),
+      ),
+    ),
+  ).pipe(Schema.annotateEncoded({ description: "0 removes the item" })),
+  notes: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  checked: Schema.optional(Schema.Boolean),
 });
 
-export const updateShoppingListInputSchema = z
-  .object({
-    listId: listIdSchema,
-    add: z.array(shoppingListItemInputSchema).min(1).max(MAX_CATALOG_REQUESTS).optional(),
-    change: z
-      .array(shoppingListItemChangeSchema)
-      .min(1)
-      .max(MAX_ITEM_BATCH)
-      .optional()
-      .describe("Only the fields you pass change"),
-    remove: z
-      .array(itemIdSchema)
-      .min(1)
-      .max(MAX_ITEM_BATCH)
-      .optional()
-      .describe("itemIds (or exact item names) to delete"),
-  })
-  .refine((input) => Boolean(input.add ?? input.change ?? input.remove), {
-    message: "Pass at least one of add, change, or remove.",
-  });
+export const updateShoppingListInputSchema = Schema.Struct({
+  listId: listIdSchema,
+  add: Schema.optional(
+    Schema.mutable(Schema.Array(shoppingListItemInputSchema))
+      .check(Schema.isMinLength(1))
+      .check(Schema.isMaxLength(MAX_CATALOG_REQUESTS)),
+  ),
+  change: Schema.optional(
+    Schema.mutable(Schema.Array(shoppingListItemChangeSchema))
+      .check(Schema.isMinLength(1))
+      .check(Schema.isMaxLength(MAX_ITEM_BATCH)),
+  ).pipe(Schema.annotateEncoded({ description: "Only the fields you pass change" })),
+  remove: Schema.optional(
+    Schema.mutable(Schema.Array(itemIdSchema))
+      .check(Schema.isMinLength(1))
+      .check(Schema.isMaxLength(MAX_ITEM_BATCH)),
+  ).pipe(Schema.annotateEncoded({ description: "itemIds (or exact item names) to delete" })),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      Boolean(input.add ?? input.change ?? input.remove) ||
+      "Pass at least one of add, change, or remove.",
+  ),
+);
 
-export const deleteShoppingListInputSchema = z.object({
-  listId: listIdSchema.describe("listId from get_shopping_list"),
+export const deleteShoppingListInputSchema = Schema.Struct({
+  listId: listIdSchema.pipe(
+    Schema.annotateEncoded({ description: "listId from get_shopping_list" }),
+  ),
 });
 
-export const getShoppingListInputSchema = z.object({
-  listId: listIdSchema.optional(),
-  name: z.string().trim().min(1).max(200).optional().describe("List name, instead of listId"),
+export const getShoppingListInputSchema = Schema.Struct({
+  listId: Schema.optional(listIdSchema),
+  name: Schema.optional(
+    Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
+  ).pipe(Schema.annotateEncoded({ description: "List name, instead of listId" })),
 });
 
-type ShoppingListItemInput = z.output<typeof shoppingListItemInputSchema>;
+type ShoppingListItemInput = (typeof shoppingListItemInputSchema)["Type"];
 
 export type ShoppingListProductService = Pick<ProductService, "enrichProductNames">;
 
@@ -118,12 +144,12 @@ export type ShoppingListToolDependencies = {
 async function toStoredItems(
   productService: ShoppingListProductService,
   items: ShoppingListItemInput[],
-): Promise<Result<ShoppingListItem[], AppError>> {
+): Promise<Result.Result<ShoppingListItem[], AppError>> {
   const missingUpcs = items.flatMap((item) => (!item.productName && item.upc ? [item.upc] : []));
 
   const enriched = await productService.enrichProductNames(missingUpcs);
 
-  return enriched.map((names) => {
+  return Result.map(enriched, (names) => {
     const nameByUpc = new Map(missingUpcs.map((upc, index) => [upc, names[index]]));
 
     return items.map((item) => {
@@ -159,9 +185,9 @@ export function createShoppingListRecord(
   shoppingList: ShoppingListStore,
   name: string,
   items: ShoppingListItem[],
-): ResultAsync<CreateShoppingListResult, AppError> {
-  return safeStorage(() => shoppingList.create({ name, items }), "create shopping list").map(
-    (list) => ({ listId: list.id, list }),
+): Promise<Result.Result<CreateShoppingListResult, AppError>> {
+  return safeStorage(() => shoppingList.create({ name, items }), "create shopping list").then(
+    Result.map((list) => ({ listId: list.id, list })),
   );
 }
 
@@ -224,7 +250,7 @@ export function matchListsByName(
 }
 
 export function registerShoppingListTools(
-  server: McpServer,
+  server: McpRegistration,
   {
     weeklyDealsCache,
     pantry: pantryStore,
@@ -233,7 +259,7 @@ export function registerShoppingListTools(
     shoppingList,
   }: ShoppingListToolDependencies,
 ): void {
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "create_shopping_list",
     {
@@ -249,66 +275,73 @@ export function registerShoppingListTools(
       },
       inputSchema: createShoppingListInputSchema,
     },
-    async ({ name: listName, items }) => {
-      getProps();
+    ({ name: listName, items }) =>
+      Effect.gen(function* () {
+        yield* getProps;
 
-      const enriched = await toStoredItems(productService, items);
+        const enriched = yield* Effect.promise(() => toStoredItems(productService, items));
 
-      if (enriched.isErr()) {
-        return toMcpError(enriched.error);
-      }
+        if (Result.isFailure(enriched)) {
+          return yield* Effect.fail(enriched.failure);
+        }
 
-      const enrichedItems = enriched.value;
+        const enrichedItems = enriched.success;
 
-      // Best-effort pantry/deal flags (see item-flags.ts): a storage/cache
-      // miss or error yields no flag, never a failed tool call. Location is
-      // resolved best-effort too — no preferred store just means no deal
-      // flags, not an error for this tool.
-      const [pantryItems, resolvedLocation] = await Promise.all([
-        getPantryForFlags(pantryStore),
-        safeResolveLocationId(preferredLocation, undefined),
-      ]);
+        // Best-effort pantry/deal flags (see item-flags.ts): a storage/cache
+        // miss or error yields no flag, never a failed tool call. Location is
+        // resolved best-effort too — no preferred store just means no deal
+        // flags, not an error for this tool.
+        const [pantryItems, resolvedLocation] = yield* Effect.promise(() =>
+          Promise.all([
+            getPantryForFlags(pantryStore),
+            safeResolveLocationId(preferredLocation, undefined),
+          ]),
+        );
 
-      const locationId = resolvedLocation.isOk() ? resolvedLocation.value.locationId : undefined;
+        const locationId = Result.isSuccess(resolvedLocation)
+          ? resolvedLocation.success.locationId
+          : undefined;
 
-      const deals = await getDealsForFlags(weeklyDealsCache, locationId);
+        const deals = yield* Effect.promise(() => getDealsForFlags(weeklyDealsCache, locationId));
 
-      const lines = enrichedItems
-        .map((item, index) => {
-          const flags = itemFlagLabels(item.productName, pantryItems, deals);
-          const base = formatShoppingListItemCompact(item);
+        const lines = enrichedItems
+          .map((item, index) => {
+            const flags = itemFlagLabels(item.productName, pantryItems, deals);
+            const base = formatShoppingListItemCompact(item);
 
-          const suffixed = flags.length > 0 ? `${base} | ${flags.join(" | ")}` : base;
+            const suffixed = flags.length > 0 ? `${base} | ${flags.join(" | ")}` : base;
 
-          return `${index + 1}. ${suffixed}`;
-        })
-        .join("\n");
+            return `${index + 1}. ${suffixed}`;
+          })
+          .join("\n");
 
-      const result = await createShoppingListRecord(shoppingList, listName, enrichedItems);
+        const result = yield* Effect.promise(() =>
+          createShoppingListRecord(shoppingList, listName, enrichedItems),
+        );
 
-      if (result.isErr()) {
-        return toMcpError(result.error);
-      }
+        if (Result.isFailure(result)) {
+          return yield* Effect.fail(result.failure);
+        }
 
-      const { listId, list } = result.value;
+        const { listId, list } = result.success;
 
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `Created shopping list "${listName}" with ${formatListSize(enrichedItems)}. listId=${listId}\n\n${lines}`,
-          },
-        ],
-        ...appResult("create_shopping_list", {
-          listId,
-          name: list.name,
-          items: list.items,
-        }),
-      };
-    },
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Created shopping list "${listName}" with ${formatListSize(enrichedItems)}. listId=${listId}\n\n${lines}`,
+            },
+          ],
+          ...appResult("create_shopping_list", {
+            listId,
+            name: list.name,
+            items: list.items,
+          }),
+        };
+      }),
   );
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "get_shopping_list",
     {
@@ -324,75 +357,80 @@ export function registerShoppingListTools(
       },
       inputSchema: getShoppingListInputSchema,
     },
-    async ({ listId, name }) => {
-      let resolvedId = listId;
+    ({ listId, name }) =>
+      Effect.gen(function* () {
+        let resolvedId = listId;
 
-      if (!resolvedId) {
-        const result = await safeStorage(() => shoppingList.list(), "read shopping lists");
+        if (!resolvedId) {
+          const result = yield* Effect.promise(() =>
+            safeStorage(() => shoppingList.list(), "read shopping lists"),
+          );
 
-        if (result.isErr()) {
-          return toMcpError(result.error);
-        }
+          if (Result.isFailure(result)) {
+            return yield* Effect.fail(result.failure);
+          }
 
-        const lists = result.value;
+          const lists = result.success;
 
-        if (!name) {
-          if (lists.length === 0) {
+          if (!name) {
+            if (lists.length === 0) {
+              return shoppingListsViewResult(
+                [],
+                "No saved lists yet. Create one with create_shopping_list.",
+              );
+            }
+
             return shoppingListsViewResult(
-              [],
-              "No saved lists yet. Create one with create_shopping_list.",
+              lists,
+              `${lists.length} shopping list(s).\n\n${listSummaryLines(lists)}`,
             );
           }
 
-          return shoppingListsViewResult(
-            lists,
-            `${lists.length} shopping list(s).\n\n${listSummaryLines(lists)}`,
-          );
+          const matches = matchListsByName(lists, name);
+
+          if (matches.length === 0) {
+            return yield* Effect.fail(
+              notFoundError(
+                `No list named "${name}". Call get_shopping_list with no arguments to see every list.`,
+              ),
+            );
+          }
+
+          if (matches.length > 1) {
+            return shoppingListsViewResult(
+              matches,
+              `${matches.length} lists match "${name}". Pass the listId you want.\n\n${listSummaryLines(matches)}`,
+            );
+          }
+
+          resolvedId = matches[0].id;
         }
 
-        const matches = matchListsByName(lists, name);
+        const listIdToRead = resolvedId;
 
-        if (matches.length === 0) {
-          return toMcpError(
+        const result = yield* Effect.promise(() =>
+          safeStorage(() => shoppingList.get(listIdToRead), "read shopping list"),
+        );
+
+        if (Result.isFailure(result)) {
+          return yield* Effect.fail(result.failure);
+        }
+
+        const list = result.success;
+
+        if (!list) {
+          return yield* Effect.fail(
             notFoundError(
-              `No list named "${name}". Call get_shopping_list with no arguments to see every list.`,
+              `No list with listId=${listIdToRead}. Call get_shopping_list with no listId.`,
             ),
           );
         }
 
-        if (matches.length > 1) {
-          return shoppingListsViewResult(
-            matches,
-            `${matches.length} lists match "${name}". Pass the listId you want.\n\n${listSummaryLines(matches)}`,
-          );
-        }
-
-        resolvedId = matches[0].id;
-      }
-
-      const listIdToRead = resolvedId;
-
-      const result = await safeStorage(() => shoppingList.get(listIdToRead), "read shopping list");
-
-      if (result.isErr()) {
-        return toMcpError(result.error);
-      }
-
-      const list = result.value;
-
-      if (!list) {
-        return toMcpError(
-          notFoundError(
-            `No list with listId=${listIdToRead}. Call get_shopping_list with no listId.`,
-          ),
-        );
-      }
-
-      return shoppingListViewResult(list, describeList(list));
-    },
+        return shoppingListViewResult(list, describeList(list));
+      }),
   );
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "update_shopping_list",
     {
@@ -409,51 +447,56 @@ export function registerShoppingListTools(
       },
       inputSchema: updateShoppingListInputSchema,
     },
-    async ({ listId, add, change: requestedChanges, remove: requested }) => {
-      const additions = add ? await toStoredItems(productService, add) : ok([]);
+    ({ listId, add, change: requestedChanges, remove: requested }) =>
+      Effect.gen(function* () {
+        const additions = add
+          ? yield* Effect.promise(() => toStoredItems(productService, add))
+          : Result.succeed([]);
 
-      if (additions.isErr()) {
-        return toMcpError(additions.error);
-      }
+        if (Result.isFailure(additions)) {
+          return yield* Effect.fail(additions.failure);
+        }
 
-      const changes = requestedChanges ?? [];
+        const changes = requestedChanges ?? [];
 
-      const result = await safeStorage(
-        () =>
-          shoppingList.edit(listId, {
-            add: additions.value,
-            change: changes.filter((entry) => entry.quantity !== 0),
-            remove: [
-              ...(requested ?? []),
-              ...changes.filter((entry) => entry.quantity === 0).map((entry) => entry.itemId),
-            ],
-          }),
-        "edit shopping list",
-      );
+        const result = yield* Effect.promise(() =>
+          safeStorage(
+            () =>
+              shoppingList.edit(listId, {
+                add: additions.success,
+                change: changes.filter((entry) => entry.quantity !== 0),
+                remove: [
+                  ...(requested ?? []),
+                  ...changes.filter((entry) => entry.quantity === 0).map((entry) => entry.itemId),
+                ],
+              }),
+            "edit shopping list",
+          ),
+        );
 
-      if (result.isErr()) {
-        return toMcpError(result.error);
-      }
+        if (Result.isFailure(result)) {
+          return yield* Effect.fail(result.failure);
+        }
 
-      const { list, added, changed, removed } = result.value;
+        const { list, added, changed, removed } = result.success;
 
-      const summary = [
-        ...removed.map((id) => `Removed itemId=${id}.`),
-        ...changed.map(
-          (item) =>
-            `Updated itemId=${item.id}: ${formatShoppingListItemCompact(item)}${item.checked ? " | checked off" : ""}`,
-        ),
-        ...added.map((item) => `Added itemId=${item.id}: ${formatShoppingListItemCompact(item)}`),
-      ];
+        const summary = [
+          ...removed.map((id) => `Removed itemId=${id}.`),
+          ...changed.map(
+            (item) =>
+              `Updated itemId=${item.id}: ${formatShoppingListItemCompact(item)}${item.checked ? " | checked off" : ""}`,
+          ),
+          ...added.map((item) => `Added itemId=${item.id}: ${formatShoppingListItemCompact(item)}`),
+        ];
 
-      return shoppingListViewResult(
-        list,
-        `Updated listId=${listId}:\n${summary.join("\n")}\n\nList now has ${formatListSize(list.items)}.`,
-      );
-    },
+        return shoppingListViewResult(
+          list,
+          `Updated listId=${listId}:\n${summary.join("\n")}\n\nList now has ${formatListSize(list.items)}.`,
+        );
+      }),
   );
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "delete_shopping_list",
     {
@@ -469,34 +512,39 @@ export function registerShoppingListTools(
       },
       inputSchema: deleteShoppingListInputSchema,
     },
-    async ({ listId }) => {
-      const deleted = await safeStorage(() => shoppingList.delete(listId), "delete shopping list");
-
-      if (deleted.isErr()) {
-        return toMcpError(deleted.error);
-      }
-
-      if (!deleted.value) {
-        return toMcpError(
-          notFoundError(
-            `No list with listId=${listId}; nothing was deleted. Call get_shopping_list with no arguments to see your lists.`,
-          ),
+    ({ listId }) =>
+      Effect.gen(function* () {
+        const deleted = yield* Effect.promise(() =>
+          safeStorage(() => shoppingList.delete(listId), "delete shopping list"),
         );
-      }
 
-      const text = `Deleted shopping list "${deleted.value.name}" (listId=${deleted.value.id}).`;
+        if (Result.isFailure(deleted)) {
+          return yield* Effect.fail(deleted.failure);
+        }
 
-      // The delete already committed, so a failed re-read only drops the view.
-      const remaining = await safeStorage(() => shoppingList.list(), "read shopping lists");
+        if (!deleted.success) {
+          return yield* Effect.fail(
+            notFoundError(
+              `No list with listId=${listId}; nothing was deleted. Call get_shopping_list with no arguments to see your lists.`,
+            ),
+          );
+        }
 
-      if (remaining.isErr()) {
-        return textResult(text);
-      }
+        const text = `Deleted shopping list "${deleted.success.name}" (listId=${deleted.success.id}).`;
 
-      return shoppingListsViewResult(
-        remaining.value,
-        `${text} ${remaining.value.length} list(s) remain.`,
-      );
-    },
+        // The delete already committed, so a failed re-read only drops the view.
+        const remaining = yield* Effect.promise(() =>
+          safeStorage(() => shoppingList.list(), "read shopping lists"),
+        );
+
+        if (Result.isFailure(remaining)) {
+          return textResult(text);
+        }
+
+        return shoppingListsViewResult(
+          remaining.success,
+          `${text} ${remaining.success.length} list(s) remain.`,
+        );
+      }),
   );
 }

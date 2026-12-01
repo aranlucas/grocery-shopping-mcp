@@ -1,4 +1,4 @@
-import { ResultAsync, err, ok } from "neverthrow";
+import { Effect, type Result } from "effect";
 import {
   type AppError,
   AppErrorException,
@@ -12,7 +12,7 @@ import {
 type ApiResponse<T> = { data?: T; error?: unknown; response: Response };
 
 /**
- * Wraps an openapi-fetch response into a ResultAsync.
+ * Wraps a Kroger HTTP response into an Effect Result.
  *
  * Uses `response.ok` to determine success, so 204 No Content responses are
  * handled correctly without any extra flags — `T` is inferred as `undefined`
@@ -21,7 +21,7 @@ type ApiResponse<T> = { data?: T; error?: unknown; response: Response };
 export function fromApiResponse<T>(
   promise: Promise<ApiResponse<T>> | (() => Promise<ApiResponse<T>>),
   context: string,
-): ResultAsync<T, AppError> {
+): Promise<Result.Result<T, AppError>> {
   const mapFailure = (cause: unknown): AppError => {
     if (cause instanceof AppErrorException) {
       return cause.appError;
@@ -38,34 +38,51 @@ export function fromApiResponse<T>(
     return networkError(`Could not reach Kroger to ${context}. Retry shortly.`, cause);
   };
 
-  const result =
-    // This typed Promise-or-thunk overload dispatch must recognize cross-realm functions without changing the public API.
-    typeof promise === "function"
-      ? ResultAsync.fromThrowable(promise, mapFailure)()
-      : ResultAsync.fromPromise(promise, mapFailure);
-
-  return result.andThen(({ data, error, response }) => {
-    if (response.status === 401) {
-      return err(authError("Authentication expired. Reconnect the MCP server."));
-    }
-
-    if (error !== undefined || !response.ok) {
-      return err(apiError(`Failed to ${context}`, error, response.status));
-    }
-
-    // SAFETY: Preserve the generated SDK success contract, where no-content endpoints include undefined in T.
-    // This bridge does not validate T at runtime: manually supplied responses with absent data still return undefined (existing behavior).
-    return ok(data as T);
+  const request = Effect.tryPromise({
+    try: () => (typeof promise === "function" ? promise() : promise),
+    catch: mapFailure,
   });
+
+  return runResult(
+    Effect.flatMap(request, ({ data, error, response }): Effect.Effect<T, AppError> => {
+      if (response.status === 401) {
+        return Effect.fail(authError("Authentication expired. Reconnect the MCP server."));
+      }
+
+      if (error !== undefined || !response.ok) {
+        return Effect.fail(apiError(`Failed to ${context}`, error, response.status));
+      }
+
+      // SAFETY: The generated SDK includes undefined in T for no-content endpoints.
+      return Effect.succeed(data as T);
+    }),
+  );
 }
 
 export function safeStorage<T>(
   operation: () => Promise<T>,
   context: string,
-): ResultAsync<T, AppError> {
-  return ResultAsync.fromThrowable(operation, (e): AppError =>
-    e instanceof AppErrorException
-      ? e.appError
-      : storageError(`Could not ${context}. Retry shortly.`, e),
-  )();
+): Promise<Result.Result<T, AppError>> {
+  return runResult(
+    Effect.tryPromise({
+      try: operation,
+      catch: (cause) =>
+        cause instanceof AppErrorException
+          ? cause.appError
+          : storageError(`Could not ${context}. Retry shortly.`, cause),
+    }),
+  );
+}
+
+export function runResult<T>(
+  program: Effect.Effect<T, AppError>,
+): Promise<Result.Result<T, AppError>> {
+  return Effect.runPromise(Effect.result(program));
+}
+
+/** Resume a promise-based adapter result in the calling Effect. */
+export function fromResult<T>(
+  operation: () => PromiseLike<Result.Result<T, AppError>>,
+): Effect.Effect<T, AppError> {
+  return Effect.flatMap(Effect.promise(operation), Effect.fromResult);
 }

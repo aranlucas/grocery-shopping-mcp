@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { Effect, Option, Result, Schema } from "effect";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import {
   type AddShoppingListToCartContent,
@@ -32,16 +32,20 @@ export class CartActionError extends Error {
 }
 
 export function cartResultError(result: CallToolResult): CartActionError {
-  const parsed = z
-    .object({
-      error: z.object({
-        code: z.string().optional().catch(undefined),
-        recovery: z.string().optional().catch(undefined),
+  const parsed = Schema.decodeUnknownResult(
+    Schema.Struct({
+      error: Schema.Struct({
+        code: Schema.optional(Schema.String).pipe(
+          Schema.catchDecoding(() => Effect.succeed(Option.none())),
+        ),
+        recovery: Schema.optional(Schema.String).pipe(
+          Schema.catchDecoding(() => Effect.succeed(Option.none())),
+        ),
       }),
-    })
-    .safeParse(result.structuredContent);
+    }),
+  )(result.structuredContent);
 
-  const detail = parsed.success ? parsed.data.error : undefined;
+  const detail = Result.isSuccess(parsed) ? parsed.success.error : undefined;
 
   return new CartActionError(
     toolResultErrorMessage(result, "Failed to add to cart"),
@@ -101,29 +105,25 @@ export function addShoppingListToCartCall(
   modality: AddShoppingListToCartArgs["modality"] = "PICKUP",
   storeId?: string,
 ): AddShoppingListToCartCall {
-  const call: AddShoppingListToCartCall = {
-    name: "add_shopping_list_to_cart",
-    arguments: {
-      listId,
-      modality,
-    },
-  };
+  const args = { listId, modality };
 
   if (storeId) {
-    call.arguments.storeId = storeId;
+    return { name: "add_shopping_list_to_cart", arguments: { ...args, storeId } };
   }
 
-  return call;
+  return { name: "add_shopping_list_to_cart", arguments: args };
 }
 
 export function shoppingListIdFromResult(result: CallToolResult | undefined): string {
-  const parsed = z.object({ listId: z.string().min(1) }).safeParse(result?.structuredContent);
+  const parsed = Schema.decodeUnknownResult(
+    Schema.Struct({ listId: Schema.String.check(Schema.isMinLength(1)) }),
+  )(result?.structuredContent);
 
-  if (!parsed.success) {
+  if (!Result.isSuccess(parsed)) {
     throw new Error("Shopping list id missing");
   }
 
-  return parsed.data.listId;
+  return parsed.success.listId;
 }
 
 export function toolResultErrorMessage(

@@ -1,3 +1,5 @@
+import { toolJsonSchema } from "@/utils/schema.js";
+import { Result, Schema } from "effect";
 import { productClientWith } from "@test/kroger-clients.js";
 import { appPayloadSchemas } from "@/app-results.js";
 import { z } from "zod";
@@ -7,7 +9,7 @@ import {
   type TestToolConfig,
 } from "@test/v2-tool-handler.js";
 import { capturingServer } from "@test/capturing-server.js";
-import type { ServerContext } from "@modelcontextprotocol/server";
+import type { RequestCustomization } from "@test/authenticated-request.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components as ProductComponents } from "@/services/kroger/product.js";
@@ -164,12 +166,12 @@ function isErrorResult(result: TestToolResult): boolean {
 }
 
 // Validate without replacing the original payload: absence assertions must see extra fields.
-const searchResultSchema = z.custom<z.output<typeof appPayloadSchemas.search_products>>(
-  (value) => appPayloadSchemas.search_products.safeParse(value).success,
+const searchResultSchema = z.custom<(typeof appPayloadSchemas.search_products)["Type"]>((value) =>
+  Result.isSuccess(Schema.decodeUnknownResult(appPayloadSchemas.search_products)(value)),
 );
 
-const productResultSchema = z.custom<z.output<typeof appPayloadSchemas.get_product>>(
-  (value) => appPayloadSchemas.get_product.safeParse(value).success,
+const productResultSchema = z.custom<(typeof appPayloadSchemas.get_product)["Type"]>((value) =>
+  Result.isSuccess(Schema.decodeUnknownResult(appPayloadSchemas.get_product)(value)),
 );
 
 function structuredContentOf(result: TestToolResult) {
@@ -253,11 +255,19 @@ describe("search_products", () => {
 
     const config = tool.config;
 
-    const includeLocation = config.inputSchema.shape.includeLocation;
+    const json = toolJsonSchema(config.inputSchema);
 
-    expect(includeLocation.parse(undefined)).toBe(false);
-    expect(includeLocation.description).toContain("aisle");
-    expect(includeLocation.description).toContain("shelf");
+    const description = z
+      .object({
+        properties: z.object({ includeLocation: z.object({ description: z.string() }) }),
+      })
+      .parse(json).properties.includeLocation.description;
+
+    expect(Schema.decodeUnknownSync(config.inputSchema)({ terms: ["milk"] })).toMatchObject({
+      includeLocation: false,
+    });
+    expect(description).toContain("aisle");
+    expect(description).toContain("shelf");
   });
 
   it("routes through result metadata and returns the compact search payload", async () => {
@@ -393,7 +403,9 @@ describe("search_products", () => {
 
     const config = tool.config;
 
-    expect(config.inputSchema.parse({ terms: ["milk"] }).limitPerTerm).toBe(5);
+    expect(Schema.decodeUnknownSync(config.inputSchema)({ terms: ["milk"] })).toMatchObject({
+      limitPerTerm: 5,
+    });
   });
 
   it("preserves preferred-store failures and does not issue an unscoped search", async () => {
@@ -474,13 +486,15 @@ describe("search_products", () => {
   it("sends progress notifications (notifications/progress) for each completed search when progressToken is present", async () => {
     const product = makeProduct();
 
-    const notifications: Parameters<ServerContext["mcpReq"]["notify"]>[0][] = [];
+    const notifications: Parameters<NonNullable<RequestCustomization["notify"]>>[0][] = [];
 
     registerProducts(async () => makeSearchResponse([product]));
 
-    const sendNotification = vi.fn<ServerContext["mcpReq"]["notify"]>(async (notification) => {
-      notifications.push(notification);
-    });
+    const sendNotification = vi.fn<NonNullable<RequestCustomization["notify"]>>(
+      async (notification) => {
+        notifications.push(notification);
+      },
+    );
 
     await getCapturedHandler("search_products")(
       { terms: ["milk", "eggs"] },
@@ -506,7 +520,7 @@ describe("search_products", () => {
   });
 
   it("accepts progress token zero and counts progress across terms", async () => {
-    const notifications: Parameters<ServerContext["mcpReq"]["notify"]>[0][] = [];
+    const notifications: Parameters<NonNullable<RequestCustomization["notify"]>>[0][] = [];
 
     const context = makeContext(async () => makeSearchResponse([makeProduct()]));
 
@@ -541,7 +555,7 @@ describe("search_products", () => {
         error: { code: "AUTH_ERROR", recovery: "reconnect" },
       },
     });
-    expect(textFromResult(result)).toContain("Reconnect");
+    expect(textFromResult(result)).toContain("reconnect Kroger");
   });
 
   it("sorts products within each result so pickup-available products come first", async () => {
@@ -934,7 +948,15 @@ describe("search_products UPC terms", () => {
 
     const words = Array.from({ length: 10 }, (_, index) => `item ${index}`);
 
-    expect(config.inputSchema.safeParse({ terms: [...words, ...upcs] }).success).toBe(true);
-    expect(config.inputSchema.safeParse({ terms: [...words, "one more"] }).success).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({ terms: [...words, ...upcs] }),
+      ),
+    ).toBe(true);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({ terms: [...words, "one more"] }),
+      ),
+    ).toBe(false);
   });
 });

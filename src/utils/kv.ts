@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { Predicate } from "effect";
 
 type UserDataKvEnv = { USER_DATA_KV?: unknown };
 
@@ -13,7 +13,12 @@ export interface PersistenceKv {
 }
 
 export function isKvLike(value: unknown): value is KvLike {
-  return z.object({ get: z.function(), put: z.function() }).safeParse(value).success;
+  return (
+    Predicate.hasProperty(value, "get") &&
+    Predicate.isFunction(value.get) &&
+    Predicate.hasProperty(value, "put") &&
+    Predicate.isFunction(value.put)
+  );
 }
 
 export function getUserDataKv(env: UserDataKvEnv): KvLike | null {

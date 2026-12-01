@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   aggregateMealPlan,
@@ -21,7 +22,7 @@ const broccoliKey = JSON.stringify(["broccoli", "head"]);
 type ReviewIngredientChange = Extract<MealPlanChange, { type: "review_ingredient" }>;
 
 function dinnerPlan(): MealPlanDraft {
-  return mealPlanDraftSchema.parse({
+  return Schema.decodeUnknownSync(mealPlanDraftSchema)({
     name: "Three dinners",
     storeId: "70500874",
     modality: "PICKUP",
@@ -106,7 +107,7 @@ describe("meal-plan schemas", () => {
   it("normalizes bounded names, units, store IDs and UPCs without generating IDs", () => {
     const plan = dinnerPlan();
 
-    const parsed = mealPlanDraftSchema.parse({
+    const parsed = Schema.decodeUnknownSync(mealPlanDraftSchema)({
       ...plan,
       name: "  Dinners  ",
       storeId: " 70500874 ",
@@ -124,7 +125,7 @@ describe("meal-plan schemas", () => {
   it("defaults draft decisions and review pantry allocations", () => {
     expect(dinnerPlan().decisions).toEqual([]);
     expect(
-      mealPlanChangeSchema.parse({
+      Schema.decodeUnknownSync(mealPlanChangeSchema)({
         type: "review_ingredient",
         key: riceKey,
         choice: "exclude",
@@ -152,15 +153,27 @@ describe("meal-plan schemas", () => {
       updatedAt: "2026-10-26T11:00:00Z",
     };
 
-    expect(mealPlanSchema.parse({ ...dinnerPlan(), ...metadata })).toMatchObject(metadata);
-    expect(mealPlanSchema.safeParse({ ...dinnerPlan(), ...metadata, version: 0 }).success).toBe(
-      false,
-    );
-    expect(mealPlanSchema.safeParse({ ...dinnerPlan(), ...metadata, version: 1.5 }).success).toBe(
-      false,
-    );
     expect(
-      mealPlanSchema.safeParse({ ...dinnerPlan(), ...metadata, status: "submitted" }).success,
+      Schema.decodeUnknownSync(mealPlanSchema)({ ...dinnerPlan(), ...metadata }),
+    ).toMatchObject(metadata);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanSchema)({ ...dinnerPlan(), ...metadata, version: 0 }),
+      ),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanSchema)({ ...dinnerPlan(), ...metadata, version: 1.5 }),
+      ),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanSchema)({
+          ...dinnerPlan(),
+          ...metadata,
+          status: "submitted",
+        }),
+      ),
     ).toBe(false);
   });
 
@@ -183,11 +196,15 @@ describe("meal-plan schemas", () => {
     { ingredients: [{ name: "Rice", quantity: 1, unit: "x".repeat(81) }] },
     { ingredients: Array.from({ length: 41 }, () => ({ name: "Rice", quantity: 1, unit: "cup" })) },
   ])("rejects invalid meal bounds: %j", (patch) => {
-    expect(mealSchema.safeParse({ ...dinnerPlan().meals[0], ...patch }).success).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealSchema)({ ...dinnerPlan().meals[0], ...patch }),
+      ),
+    ).toBe(false);
   });
 
   it("accepts the meal and quantity upper bounds", () => {
-    const meal = mealSchema.parse({
+    const meal = Schema.decodeUnknownSync(mealSchema)({
       id: "large",
       name: "Large dinner",
       baseServings: 50,
@@ -200,13 +217,19 @@ describe("meal-plan schemas", () => {
     });
 
     const meals = Array.from({ length: 7 }, (_, index) => ({ ...meal, id: String(index) }));
-    expect(mealPlanDraftSchema.safeParse({ ...dinnerPlan(), meals }).success).toBe(true);
+    expect(
+      Result.isSuccess(Schema.decodeUnknownResult(mealPlanDraftSchema)({ ...dinnerPlan(), meals })),
+    ).toBe(true);
   });
 
   it.each([{ name: " " }, { storeId: "123" }, { modality: "SHIP" }, { meals: [] }])(
     "rejects invalid draft fields: %j",
     (patch) => {
-      expect(mealPlanDraftSchema.safeParse({ ...dinnerPlan(), ...patch }).success).toBe(false);
+      expect(
+        Result.isSuccess(
+          Schema.decodeUnknownResult(mealPlanDraftSchema)({ ...dinnerPlan(), ...patch }),
+        ),
+      ).toBe(false);
     },
   );
 
@@ -214,10 +237,14 @@ describe("meal-plan schemas", () => {
     const plan = dinnerPlan();
     const meal = plan.meals[0];
     const meals = Array.from({ length: 8 }, (_, index) => ({ ...meal, id: String(index) }));
-    expect(mealPlanDraftSchema.safeParse({ ...plan, meals }).success).toBe(false);
-    expect(mealPlanDraftSchema.safeParse({ ...plan, meals: [...plan.meals, meal] }).success).toBe(
-      false,
-    );
+    expect(
+      Result.isSuccess(Schema.decodeUnknownResult(mealPlanDraftSchema)({ ...plan, meals })),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanDraftSchema)({ ...plan, meals: [...plan.meals, meal] }),
+      ),
+    ).toBe(false);
   });
 
   it.each([
@@ -242,28 +269,44 @@ describe("meal-plan schemas", () => {
     { choice: "exclude", reason: " " },
   ])("rejects invalid review decisions: %j", (patch) => {
     expect(
-      mealPlanDecisionSchema.safeParse({
-        key: riceKey,
-        requiredQuantity: 3,
-        pantryQuantity: 0,
-        choice: "buy",
-        storeId: "70500874",
-        product: { upc: "1", productName: "Rice", packages: 1 },
-        ...patch,
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanDecisionSchema)({
+          key: riceKey,
+          requiredQuantity: 3,
+          pantryQuantity: 0,
+          choice: "buy",
+          storeId: "70500874",
+          product: { upc: "1", productName: "Rice", packages: 1 },
+          ...patch,
+        }),
+      ),
     ).toBe(false);
   });
 
   it("rejects caller-supplied review basis", () => {
     expect(
-      mealPlanChangeSchema.safeParse({ ...buyChange(riceKey), reviewedRequiredQuantity: 1 })
-        .success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanChangeSchema)({
+          ...buyChange(riceKey),
+          reviewedRequiredQuantity: 1,
+        }),
+      ),
     ).toBe(false);
     expect(
-      mealPlanChangeSchema.safeParse({ ...buyChange(riceKey), requiredQuantity: 1 }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanChangeSchema)({
+          ...buyChange(riceKey),
+          requiredQuantity: 1,
+        }),
+      ),
     ).toBe(false);
     expect(
-      mealPlanChangeSchema.safeParse({ ...buyChange(riceKey), storeId: "99999999" }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(mealPlanChangeSchema)({
+          ...buyChange(riceKey),
+          storeId: "99999999",
+        }),
+      ),
     ).toBe(false);
   });
 });
@@ -296,7 +339,7 @@ describe("meal-plan aggregation", () => {
   it("keeps units and plural forms distinct and keys unambiguous", () => {
     const plan = dinnerPlan();
 
-    const meal = mealSchema.parse({
+    const meal = Schema.decodeUnknownSync(mealSchema)({
       ...plan.meals[0],
       ingredients: [
         { name: "Rice", quantity: 1, unit: "g" },
@@ -319,7 +362,7 @@ describe("meal-plan aggregation", () => {
   it("retains tiny positive requirements and removes floating-point sum noise", () => {
     const plan = dinnerPlan();
 
-    const meal = mealSchema.parse({
+    const meal = Schema.decodeUnknownSync(mealSchema)({
       ...plan.meals[0],
       baseServings: 50,
       servings: 1,
@@ -341,7 +384,7 @@ describe("meal-plan aggregation", () => {
 
   it("treats an ingredient-free meal as resolved without purchases", () => {
     const plan = dinnerPlan();
-    const meal = mealSchema.parse({ ...plan.meals[0], ingredients: [] });
+    const meal = Schema.decodeUnknownSync(mealSchema)({ ...plan.meals[0], ingredients: [] });
     const empty = { ...plan, meals: [meal] };
     expect(aggregateMealPlan(empty)).toEqual({ ingredients: [], unresolvedCount: 0, ready: true });
     expect(mealPlanItems(empty)).toEqual([]);
@@ -552,7 +595,7 @@ describe("meal-plan edits and reviews", () => {
   it("replaces one meal and keeps unrelated choices while new ingredients need review", () => {
     const plan = reviewedPlan();
 
-    const meal = mealSchema.parse({
+    const meal = Schema.decodeUnknownSync(mealSchema)({
       ...plan.meals[0],
       name: "Pasta bowls",
       ingredients: [{ name: "Pasta", quantity: 250, unit: "g" }],
@@ -576,7 +619,7 @@ describe("meal-plan edits and reviews", () => {
     expect(resolved.decisions.some((decision) => decision.key === beansKey)).toBe(true);
     expect(mealPlanItems(resolved).map((item) => item.productName)).not.toContain("Beans");
 
-    const meal = mealSchema.parse({
+    const meal = Schema.decodeUnknownSync(mealSchema)({
       id: "soup",
       name: "Soup",
       baseServings: 1,
@@ -610,7 +653,7 @@ describe("meal-plan edits and reviews", () => {
 
   it("rejects replacing a missing meal, duplicate IDs, excess meals and removing the final meal", () => {
     const plan = dinnerPlan();
-    const meal = mealSchema.parse(plan.meals[0]);
+    const meal = Schema.decodeUnknownSync(mealSchema)(plan.meals[0]);
     expect(() =>
       applyMealPlanChange(plan, { type: "replace_meal", meal: { ...meal, id: "missing" } }),
     ).toThrow(MealPlanValidationError);

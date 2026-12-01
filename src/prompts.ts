@@ -1,18 +1,20 @@
-import type { McpServer } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
+import type { McpRegistration } from "./utils/effect-mcp.js";
+import { Schema, Effect } from "effect";
 
-export function registerPrompts(server: McpServer) {
+export function registerPrompts(server: McpRegistration) {
   server.registerPrompt(
     "plan_shopping_route",
     {
       title: "Plan Shopping Route",
       description:
         "Plan an efficient in-store shopping route by matching grocery items to product departments and aisle information.",
-      argsSchema: z.object({
-        grocery_list: z.string().optional().describe("Optional grocery list items to organize"),
+      argsSchema: Schema.Struct({
+        grocery_list: Schema.optional(Schema.String).pipe(
+          Schema.annotateEncoded({ description: "Optional grocery list items to organize" }),
+        ),
       }),
     },
-    async ({ grocery_list }) => ({
+    ({ grocery_list }) => ({
       messages: [
         {
           role: "user",
@@ -49,12 +51,10 @@ IMPORTANT: DO NOT add items to my cart. Only help me organize the shopping path.
       title: "Set Preferred Store",
       description:
         "Guide the user through finding nearby Kroger/QFC stores and saving one as their preferred store.",
-      argsSchema: z.object({
-        zip_code: z
-          .string()
-          .length(5)
-          .optional()
-          .describe("Optional zip code to search for nearby stores"),
+      argsSchema: Schema.Struct({
+        zip_code: Schema.optional(Schema.String.check(Schema.isBetweenLength(5, 5))).pipe(
+          Schema.annotateEncoded({ description: "Optional zip code to search for nearby stores" }),
+        ),
       }),
     },
     ({ zip_code }) => ({
@@ -85,11 +85,12 @@ This will make future shopping and product searches more convenient.`,
       title: "Shop Recipe Ingredients",
       description:
         "Help the user turn a recipe or dish idea into shoppable Kroger/QFC ingredients, a shopping list, and optional cart handoff.",
-      argsSchema: z.object({
-        recipe_type: z
-          .string()
-          .default("classic apple pie")
-          .describe("The recipe or dish the user wants to shop for"),
+      argsSchema: Schema.Struct({
+        recipe_type: Schema.String.pipe(
+          Schema.withDecodingDefaultType(Effect.sync(() => "classic apple pie")),
+        ).pipe(
+          Schema.annotateEncoded({ description: "The recipe or dish the user wants to shop for" }),
+        ),
       }),
     },
     ({ recipe_type }) => ({
@@ -120,8 +121,10 @@ Please make sure to check product availability at my preferred location before a
       title: "Plan Meals From Pantry",
       description:
         "Use pantry, expiry, equipment, and recent-order context to draft meal ideas and optionally prepare a shopping list for missing ingredients.",
-      argsSchema: z.object({
-        meal_count: z.string().optional().default("3").describe("Number of meals to plan"),
+      argsSchema: Schema.Struct({
+        meal_count: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.sync(() => "3"))).pipe(
+          Schema.annotateEncoded({ description: "Number of meals to plan" }),
+        ),
       }),
     },
     ({ meal_count }) => {

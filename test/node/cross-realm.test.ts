@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -24,8 +25,8 @@ describe("API response dispatch contracts", () => {
 
     expect(factory).not.toBeInstanceOf(Function);
     const result = await fromApiResponse(factory, "cross-realm fixture");
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toBe(42);
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toBe(42);
   });
 
   it("keeps successful missing data unchanged, including manually selected generic types", async () => {
@@ -34,7 +35,7 @@ describe("API response dispatch contracts", () => {
       "no content",
     );
 
-    expect(result.isOk()).toBe(true);
-    expect(result._unsafeUnwrap()).toBeUndefined();
+    expect(Result.isSuccess(result)).toBe(true);
+    expect(Result.getOrThrow(result)).toBeUndefined();
   });
 });

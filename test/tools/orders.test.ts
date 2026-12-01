@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -170,25 +171,35 @@ describe("order storage-backed tools", () => {
     const config = tool.config;
 
     expect(
-      config.inputSchema.safeParse({
-        items: [{ productName: "Apples", quantity: 2 }],
-      }).success,
-    ).toBe(true);
-    expect(recordOrderInputSchema.safeParse({ items: [{ quantity: 2 }] }).success).toBe(false);
-    expect(
-      config.inputSchema.safeParse({
-        items: [{ upc: "0000000000001", productName: "Apples", quantity: 2 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({
+          items: [{ productName: "Apples", quantity: 2 }],
+        }),
+      ),
     ).toBe(true);
     expect(
-      config.inputSchema.safeParse({
-        items: [{ productId: "0000000000001", productName: "Apples", quantity: 2 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(recordOrderInputSchema)({ items: [{ quantity: 2 }] }),
+      ),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({
+          items: [{ upc: "0000000000001", productName: "Apples", quantity: 2 }],
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({
+          items: [{ productId: "0000000000001", productName: "Apples", quantity: 2 }],
+        }),
+      ),
     ).toBe(false);
   });
 
   it("normalizes record_order upcs at the schema boundary", () => {
-    const parsed = recordOrderInputSchema.parse({
+    const parsed = Schema.decodeUnknownSync(recordOrderInputSchema)({
       items: [{ upc: "1", productName: "Apples", quantity: 2 }],
     });
 
