@@ -1,8 +1,7 @@
-import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
-import { ensureShoppingSchema } from "@test/d1-schema.js";
+import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
 
 beforeAll(ensureShoppingSchema);
 
@@ -13,14 +12,14 @@ function listItems(from: number, count: number) {
   }));
 }
 
-function shopper() {
-  return createD1ShoppingStore(env.SHOPPING_DB, crypto.randomUUID());
+async function shopper() {
+  return createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());
 }
 
 describe("D1 shopping storage", () => {
   it("stores preferred location, pantry, and equipment for one shopper", async () => {
-    const user = shopper();
-    const other = shopper();
+    const user = await shopper();
+    const other = await shopper();
     const now = "2026-09-23T00:00:00.000Z";
 
     const location = {
@@ -54,8 +53,8 @@ describe("D1 shopping storage", () => {
   });
 
   it("consumes duplicate and concurrent quantities without losing writes", async () => {
-    const user = shopper();
-    const other = shopper();
+    const user = await shopper();
+    const other = await shopper();
     const eggs = { productName: "Eggs", quantity: 12, addedAt: "2026-11-06" };
     await user.pantry.add(eggs);
     await other.pantry.add(eggs);
@@ -76,7 +75,7 @@ describe("D1 shopping storage", () => {
   });
 
   it("merges duplicate pantry names within one batched write", async () => {
-    const user = shopper();
+    const user = await shopper();
     const now = "2026-09-23T00:00:00.000Z";
 
     const stored = await user.pantry.add([
@@ -93,7 +92,7 @@ describe("D1 shopping storage", () => {
   });
 
   it("rolls back pantry changes when equipment fails in the same inventory update", async () => {
-    const user = shopper();
+    const user = await shopper();
     const milk = { productName: "Milk", quantity: 2, addedAt: "2026-11-17" };
     await user.pantry.add(milk);
     await expect(
@@ -110,7 +109,7 @@ describe("D1 shopping storage", () => {
   });
 
   it("writes nothing when any statement in a pantry batch fails", async () => {
-    const user = shopper();
+    const user = await shopper();
     const now = "2026-09-23T00:00:00.000Z";
 
     await expect(
@@ -129,7 +128,7 @@ describe("D1 shopping storage", () => {
   });
 
   it("requires a whole quantity when matching an existing fractional ingredient", async () => {
-    const user = shopper();
+    const user = await shopper();
 
     const list = await user.shoppingList.create({
       name: "Dinner",
@@ -147,8 +146,8 @@ describe("D1 shopping storage", () => {
   });
 
   it("edits lists and keeps list IDs inaccessible to another shopper", async () => {
-    const user = shopper();
-    const other = shopper();
+    const user = await shopper();
+    const other = await shopper();
 
     const created = await user.shoppingList.create({
       name: "Dinner",
@@ -185,8 +184,8 @@ describe("D1 shopping storage", () => {
   });
 
   it("deletes only the owning shopper's list", async () => {
-    const user = shopper();
-    const other = shopper();
+    const user = await shopper();
+    const other = await shopper();
     const keep = await user.shoppingList.create({ name: "Brunch", items: listItems(0, 1) });
     const doomed = await user.shoppingList.create({ name: "Dinner", items: listItems(0, 2) });
 
@@ -200,7 +199,7 @@ describe("D1 shopping storage", () => {
   });
 
   it("caps a stored list at 300 items", async () => {
-    const user = shopper();
+    const user = await shopper();
 
     const list = await user.shoppingList.create({
       name: "Big shop",
@@ -215,8 +214,8 @@ describe("D1 shopping storage", () => {
   });
 
   it("persists order history by shopper", async () => {
-    const user = shopper();
-    const other = shopper();
+    const user = await shopper();
+    const other = await shopper();
 
     const order = {
       orderId: crypto.randomUUID(),

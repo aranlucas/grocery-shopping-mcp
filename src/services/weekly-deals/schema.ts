@@ -1,11 +1,11 @@
-import * as z from "zod/v4";
+import { Schema, SchemaTransformation } from "effect";
 
 /**
  * The warning codes are part of the weekly-deals domain contract.  Callers
  * can choose their own wording for a warning without having to parse a
  * diagnostic string produced by a lower layer.
  */
-export const weeklyDealWarningCodeSchema = z.enum([
+export const weeklyDealWarningCodeSchema = Schema.Literals([
   "legacy",
   "circular_fetch_failed",
   "print_ad_failed",
@@ -20,16 +20,16 @@ export const weeklyDealWarningCodeSchema = z.enum([
   "live_refresh_failed",
 ]);
 
-const warningDetailValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+const warningDetailValueSchema = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]);
 
-export const weeklyDealWarningSchema = z.object({
+export const weeklyDealWarningSchema = Schema.Struct({
   code: weeklyDealWarningCodeSchema,
-  details: z.record(z.string(), warningDetailValueSchema).optional(),
+  details: Schema.optional(Schema.Record(Schema.String, warningDetailValueSchema)),
 });
 
-export type WeeklyDealWarningCode = z.output<typeof weeklyDealWarningCodeSchema>;
+export type WeeklyDealWarningCode = (typeof weeklyDealWarningCodeSchema)["Type"];
 
-export type WeeklyDealWarning = z.output<typeof weeklyDealWarningSchema>;
+export type WeeklyDealWarning = (typeof weeklyDealWarningSchema)["Type"];
 
 export function weeklyDealWarning(
   code: Exclude<WeeklyDealWarningCode, "legacy">,
@@ -43,76 +43,80 @@ export function weeklyDealWarning(
  * response is deliberately parsed at the source boundary instead of being
  * accepted through a generated TypeScript type assertion.
  */
-export const circularSchema = z.object({
-  id: z.string(),
-  eventId: z.string(),
-  eventName: z.string(),
-  eventStartDate: z.string(),
-  eventEndDate: z.string(),
-  divisionCode: z.string(),
-  divisionName: z.string(),
-  week: z.string(),
-  previewCircular: z.boolean(),
-  timezone: z.string(),
-  circularType: z.string(),
-  tags: z.array(z.string()),
-  description: z.string(),
+export const circularSchema = Schema.Struct({
+  id: Schema.String,
+  eventId: Schema.String,
+  eventName: Schema.String,
+  eventStartDate: Schema.String,
+  eventEndDate: Schema.String,
+  divisionCode: Schema.String,
+  divisionName: Schema.String,
+  week: Schema.String,
+  previewCircular: Schema.Boolean,
+  timezone: Schema.String,
+  circularType: Schema.String,
+  tags: Schema.mutable(Schema.Array(Schema.String)),
+  description: Schema.String,
   // Division-scoped circular responses can omit the store location.
-  locationId: z.string().optional(),
+  locationId: Schema.optional(Schema.String),
 });
 
-export const circularsResponseSchema = z.object({
-  data: z.array(circularSchema),
+export const circularsResponseSchema = Schema.Struct({
+  data: Schema.mutable(Schema.Array(circularSchema)),
 });
 
-export type Circular = z.output<typeof circularSchema>;
+export type Circular = (typeof circularSchema)["Type"];
 
 /** Raw DACS responses used by the print-ad adapter. */
-export const dacsListingResponseSchema = z.object({
-  pages: z
-    .array(
-      z.object({
-        eventPageId: z.string().optional(),
-        page: z.string().optional(),
-      }),
-    )
-    .optional(),
-  adId: z.string().optional(),
-  adTitle: z.string().optional(),
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
+export const dacsListingResponseSchema = Schema.Struct({
+  pages: Schema.optional(
+    Schema.mutable(
+      Schema.Array(
+        Schema.Struct({
+          eventPageId: Schema.optional(Schema.String),
+          page: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
+  ),
+  adId: Schema.optional(Schema.String),
+  adTitle: Schema.optional(Schema.String),
+  startDate: Schema.optional(Schema.String),
+  endDate: Schema.optional(Schema.String),
 });
 
-export const dacsPageResponseSchema = z.object({
-  eventPageId: z.string().optional(),
-  contents: z
-    .array(
-      z.object({
-        contentType: z.string().optional(),
-        mapConfig: z.string().optional(),
-      }),
-    )
-    .optional(),
+export const dacsPageResponseSchema = Schema.Struct({
+  eventPageId: Schema.optional(Schema.String),
+  contents: Schema.optional(
+    Schema.mutable(
+      Schema.Array(
+        Schema.Struct({
+          contentType: Schema.optional(Schema.String),
+          mapConfig: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
+  ),
 });
 
-export const dacsOfferDetailsSchema = z.object({
-  headline: z.string().optional(),
-  bodyCopy: z.string().nullable().optional(),
-  pricingText: z.string().nullable().optional(),
-  startDate: z.string().optional(),
-  endDate: z.string().optional(),
-  imageURL: z.string().nullable().optional(),
-  disclaimer: z.string().nullable().optional(),
-  isShoppable: z.boolean().optional(),
+export const dacsOfferDetailsSchema = Schema.Struct({
+  headline: Schema.optional(Schema.String),
+  bodyCopy: Schema.optional(Schema.NullOr(Schema.String)),
+  pricingText: Schema.optional(Schema.NullOr(Schema.String)),
+  startDate: Schema.optional(Schema.String),
+  endDate: Schema.optional(Schema.String),
+  imageURL: Schema.optional(Schema.NullOr(Schema.String)),
+  disclaimer: Schema.optional(Schema.NullOr(Schema.String)),
+  isShoppable: Schema.optional(Schema.Boolean),
 });
 
-export const dacsMapConfigSchema = z.object({
-  content: z.object({
-    id: z.number(),
-    headline: z.string(),
-    bodyCopy: z.string().nullable().optional(),
-    imageURL: z.string().nullable().optional(),
-    offerVersionProductGroupId: z.number().optional(),
+export const dacsMapConfigSchema = Schema.Struct({
+  content: Schema.Struct({
+    id: Schema.Finite,
+    headline: Schema.String,
+    bodyCopy: Schema.optional(Schema.NullOr(Schema.String)),
+    imageURL: Schema.optional(Schema.NullOr(Schema.String)),
+    offerVersionProductGroupId: Schema.optional(Schema.Finite),
   }),
 });
 
@@ -122,109 +126,129 @@ export const dacsMapConfigSchema = z.object({
  * source adapter, but fields used by normalization must have the expected
  * runtime types.
  */
-const productSearchItemSchema = z.object({
-  size: z.string().optional(),
-  price: z
-    .object({
-      regular: z.number().optional(),
-      promo: z.number().optional(),
-    })
-    .optional(),
+const productSearchItemSchema = Schema.Struct({
+  size: Schema.optional(Schema.String),
+  price: Schema.optional(
+    Schema.Struct({
+      regular: Schema.optional(Schema.Finite),
+      promo: Schema.optional(Schema.Finite),
+    }),
+  ),
 });
 
-const productSearchImageSizeSchema = z.object({
-  size: z.string().optional(),
-  url: z.string().optional(),
+const productSearchImageSizeSchema = Schema.Struct({
+  size: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
 });
 
-const productSearchImageSchema = z.object({
-  default: z.boolean().optional(),
-  sizes: z.array(productSearchImageSizeSchema).optional(),
+const productSearchImageSchema = Schema.Struct({
+  default: Schema.optional(Schema.Boolean),
+  sizes: Schema.optional(Schema.mutable(Schema.Array(productSearchImageSizeSchema))),
 });
 
-export const productSearchProductSchema = z.object({
-  productId: z.string().optional(),
-  upc: z.string().optional(),
-  description: z.string().optional(),
-  categories: z.array(z.string()).optional(),
-  items: z.array(productSearchItemSchema).optional(),
-  images: z.array(productSearchImageSchema).optional(),
+export const productSearchProductSchema = Schema.Struct({
+  productId: Schema.optional(Schema.String),
+  upc: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  categories: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
+  items: Schema.optional(Schema.mutable(Schema.Array(productSearchItemSchema))),
+  images: Schema.optional(Schema.mutable(Schema.Array(productSearchImageSchema))),
 });
 
-export const productSearchProductsSchema = z.array(productSearchProductSchema);
+export const productSearchProductsSchema = Schema.mutable(Schema.Array(productSearchProductSchema));
 
-export type ProductSearchProduct = z.output<typeof productSearchProductSchema>;
+export type ProductSearchProduct = (typeof productSearchProductSchema)["Type"];
 
-const normalizedDealSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1),
-  details: z.string().optional(),
-  price: z.string().optional(),
-  savings: z.string().optional(),
-  loyalty: z.string().optional(),
-  department: z.string().optional(),
-  validFrom: z.string().optional(),
-  validTill: z.string().optional(),
-  disclaimer: z.string().optional(),
-  imageUrl: z.string().optional(),
-  source: z.enum(["search_api", "print"]),
-  rawType: z.string().optional(),
+const normalizedDealSchema = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1)),
+  title: Schema.String.check(Schema.isMinLength(1)),
+  details: Schema.optional(Schema.String),
+  price: Schema.optional(Schema.String),
+  savings: Schema.optional(Schema.String),
+  loyalty: Schema.optional(Schema.String),
+  department: Schema.optional(Schema.String),
+  validFrom: Schema.optional(Schema.String),
+  validTill: Schema.optional(Schema.String),
+  disclaimer: Schema.optional(Schema.String),
+  imageUrl: Schema.optional(Schema.String),
+  source: Schema.Literals(["search_api", "print"]),
+  rawType: Schema.optional(Schema.String),
 });
 
-export const normalizedWeeklyDealsMetaSchema = z.object({
-  termCount: z.number().int().nonnegative().optional(),
-  pageCount: z.number().int().nonnegative().optional(),
-  augmentedCount: z.number().int().nonnegative().optional(),
-  degraded: z.boolean().optional(),
-  failedTermCount: z.number().int().nonnegative().optional(),
-  failureMessages: z.array(z.string()).optional(),
+export const normalizedWeeklyDealsMetaSchema = Schema.Struct({
+  termCount: Schema.optional(
+    Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
+  pageCount: Schema.optional(
+    Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
+  augmentedCount: Schema.optional(
+    Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
+  ),
+  degraded: Schema.mutableKey(Schema.optional(Schema.Boolean)),
+  failedTermCount: Schema.mutableKey(
+    Schema.optional(Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  failureMessages: Schema.mutableKey(Schema.optional(Schema.mutable(Schema.Array(Schema.String)))),
 });
 
-export const normalizedWeeklyDealsResultSchema = z.object({
-  sourceMode: z.enum(["search_api", "print_fallback"]),
-  locationId: z.string().min(1),
-  divisionCode: z.string().min(1),
-  shoppableCircular: circularSchema.optional(),
-  printCircular: circularSchema.optional(),
-  warnings: z.array(weeklyDealWarningSchema),
-  deals: z.array(normalizedDealSchema),
-  meta: normalizedWeeklyDealsMetaSchema.optional(),
+export const normalizedWeeklyDealsResultSchema = Schema.Struct({
+  sourceMode: Schema.Literals(["search_api", "print_fallback"]),
+  locationId: Schema.String.check(Schema.isMinLength(1)),
+  divisionCode: Schema.String.check(Schema.isMinLength(1)),
+  shoppableCircular: Schema.optional(circularSchema),
+  printCircular: Schema.optional(circularSchema),
+  warnings: Schema.mutable(Schema.Array(weeklyDealWarningSchema)),
+  deals: Schema.mutable(Schema.Array(normalizedDealSchema)),
+  meta: Schema.optional(normalizedWeeklyDealsMetaSchema),
 });
 
-export type NormalizedWeeklyDeal = z.output<typeof normalizedDealSchema>;
+export type NormalizedWeeklyDeal = (typeof normalizedDealSchema)["Type"];
 
-export type QfcDealsApiResponse = z.output<typeof normalizedWeeklyDealsResultSchema>;
+export type QfcDealsApiResponse = (typeof normalizedWeeklyDealsResultSchema)["Type"];
 
 /**
  * A cache entry may contain warnings written by the previous string-based
  * model.  Convert those records to an explicit legacy warning at the cache
  * boundary; every value returned from this parser is still normalized.
  */
-const cacheWarningSchema = z.union([
+const cacheWarningSchema = Schema.Union([
   weeklyDealWarningSchema,
-  z.string().transform((message): WeeklyDealWarning => ({
-    code: "legacy",
-    details: { message },
-  })),
+  Schema.String.pipe(
+    Schema.decodeTo(
+      weeklyDealWarningSchema,
+      SchemaTransformation.transform({
+        decode: (message): WeeklyDealWarning => ({
+          code: "legacy",
+          details: { message },
+        }),
+        encode: (warning) => String(warning.details?.message ?? ""),
+      }),
+    ),
+  ),
 ]);
 
-export const cacheWeeklyDealsResultSchema = normalizedWeeklyDealsResultSchema.extend({
-  warnings: z.array(cacheWarningSchema),
+export const cacheWeeklyDealsResultSchema = Schema.Struct({
+  ...normalizedWeeklyDealsResultSchema.fields,
+  warnings: Schema.mutable(Schema.Array(cacheWarningSchema)),
 });
 
-export const weeklyDealCacheEntrySchema = z
-  .object({
-    version: z.literal(1),
-    createdAt: z.number().finite(),
-    freshUntil: z.number().finite(),
-    staleUntil: z.number().finite(),
-    data: cacheWeeklyDealsResultSchema,
-  })
-  .refine((entry) => entry.createdAt <= entry.staleUntil, {
-    message: "createdAt must not be after staleUntil",
-  })
-  .refine((entry) => entry.freshUntil <= entry.staleUntil, {
-    message: "freshUntil must not be after staleUntil",
-  });
+export const weeklyDealCacheEntrySchema = Schema.Struct({
+  version: Schema.Literal(1),
+  createdAt: Schema.Finite,
+  freshUntil: Schema.Finite,
+  staleUntil: Schema.Finite,
+  data: cacheWeeklyDealsResultSchema,
+})
+  .check(
+    Schema.makeFilter(
+      (entry) => entry.createdAt <= entry.staleUntil || "createdAt must not be after staleUntil",
+    ),
+  )
+  .check(
+    Schema.makeFilter(
+      (entry) => entry.freshUntil <= entry.staleUntil || "freshUntil must not be after staleUntil",
+    ),
+  );
 
-export type WeeklyDealsCacheEntry = z.output<typeof weeklyDealCacheEntrySchema>;
+export type WeeklyDealsCacheEntry = (typeof weeklyDealCacheEntrySchema)["Type"];

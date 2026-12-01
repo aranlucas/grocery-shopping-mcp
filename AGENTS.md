@@ -21,9 +21,9 @@ Before adding a script file (`scripts/`, `bin/`, `tools/`, root `*.sh|*.py|*.mjs
 
 Before hand-writing general-purpose code, use a well-maintained library: actively released, widely adopted, typed, and a fit for this stack. Reach for one already in the dependencies first. Write custom code for domain logic and for the glue no library covers. A PR that adds a dependency says why it was picked; a PR that hand-writes something a library covers names the library and why it didn't fit.
 
-- Runtime validation → zod.
-- Typed Kroger HTTP clients → openapi-fetch with the generated API types.
-- D1 queries and schema definitions → drizzle-orm.
+- Runtime validation → Effect Schema.
+- Typed Kroger HTTP clients → Effect HttpClient with the generated API types.
+- D1 queries → Drizzle’s Effect D1 driver. Use @effect/sql-d1 batches when D1 must commit statements together.
 
 ## Tests worth maintaining
 
@@ -37,5 +37,5 @@ Before hand-writing general-purpose code, use a well-maintained library: activel
 ## Errors
 
 - Adapters (D1/KV/Durable Object stores, Kroger clients) throw; a typed failure throws `AppErrorException`.
-- Tools and services wrap adapter calls in `safeStorage` / `fromApiResponse` to get neverthrow `Result`s, and return `toMcpError` at the MCP boundary.
+- Tools and services wrap adapter calls in `safeStorage` / `fromApiResponse` to get Effect `Result`s, and return `toMcpError` at the MCP boundary.
 - An `AppError` message is model-facing: name the operation and the recovery step, and pass the raw exception or upstream payload as `cause`/`detail`. `toMcpError` logs and reports that diagnostic server-side.

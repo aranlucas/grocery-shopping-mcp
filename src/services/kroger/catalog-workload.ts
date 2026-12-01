@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+
 /** Per-operation catalog budget, shared by search and list enrichment.
  * Forty exact products fit a normal grocery list while bounding provider work;
  * text search remains capped at ten, with at most five requests in flight.
@@ -19,22 +21,25 @@ export function normalizeProductTerm(term: string): string {
   return isUpcTerm(trimmed) ? trimmed.padStart(13, "0") : trimmed;
 }
 
-export async function mapCatalogRequests<T, R>(
+export function mapCatalogRequests<T, R>(
   items: T[],
   resolve: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
-  const results: R[] = [];
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const results: R[] = [];
 
-  for (let start = 0; start < items.length; start += CATALOG_CONCURRENCY) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- batches bound concurrent provider requests
-    const batch = await Promise.all(
-      items
-        .slice(start, start + CATALOG_CONCURRENCY)
-        .map((item, offset) => resolve(item, start + offset)),
-    );
+      for (let start = 0; start < items.length; start += CATALOG_CONCURRENCY) {
+        const batch = yield* Effect.forEach(
+          items.slice(start, start + CATALOG_CONCURRENCY),
+          (item, offset) => Effect.promise(() => resolve(item, start + offset)),
+          { concurrency: CATALOG_CONCURRENCY },
+        );
 
-    results.push(...batch);
-  }
+        results.push(...batch);
+      }
 
-  return results;
+      return results;
+    }),
+  );
 }

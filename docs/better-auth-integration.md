@@ -21,6 +21,8 @@ Access tokens require an asymmetric signature (ES256, RS256 or EdDSA), `at+jwt` 
 
 Shopping data and Durable Object names use a stable serialization of `(issuer, subject)`; OAuth client identity is separate and scopes cart journal entries. Local JWT verification observes expiry but does not provide immediate central-session revocation.
 
+Effect verifies access tokens with a five-minute signing-key cache. When verification requires a key refresh and the JWKS endpoint is unavailable, shopping returns 503 without a login challenge.
+
 ## Kroger RPC and recovery
 
 Each authenticated MCP request calls the private [RPC](../src/services/auth-rpc.ts):

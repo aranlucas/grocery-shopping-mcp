@@ -7,14 +7,9 @@ import type {
 } from "@/domain/shopping.js";
 import { strictFake } from "@test/strict-fake.js";
 import { decode } from "@toon-format/toon";
-import {
-  McpServer,
-  ResourceTemplate,
-  type ResourceMetadata,
-  type ReadResourceCallback,
-  type ReadResourceTemplateCallback,
-} from "@modelcontextprotocol/server";
-import { authenticatedRequest } from "@test/authenticated-request.js";
+import { Effect } from "effect";
+import { McpRegistration } from "@/utils/effect-mcp.js";
+import { Shopper } from "@/utils/request-identity.js";
 import { z } from "zod";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,7 +33,6 @@ type AuthContext = {
 
 type ResourceHandler = (uri: URL) => Promise<{
   contents: Array<{
-    type: string;
     uri: string;
     mimeType?: string;
     text: string;
@@ -49,7 +43,8 @@ type CompleteFn = (value: string) => Promise<string[]>;
 
 type CapturedResource = {
   name: string;
-  uriOrTemplate: string | ResourceTemplate;
+  uriOrTemplate: string;
+  complete?: CompleteFn;
   handler: ResourceHandler;
 };
 
@@ -78,32 +73,9 @@ function decodeResource(result: TextResourceResult) {
   return z.record(z.string(), z.json()).parse(decode(result.contents[0]?.text ?? ""));
 }
 
-type StaticRegistration = [
-  name: string,
-  uri: string,
-  config: ResourceMetadata,
-  read: ReadResourceCallback,
-];
-
-type TemplateRegistration = [
-  name: string,
-  uri: ResourceTemplate,
-  config: ResourceMetadata,
-  read: ReadResourceTemplateCallback,
-];
-
-type ResourceRegistration = StaticRegistration | TemplateRegistration;
-
-function isStaticRegistration(
-  registration: ResourceRegistration,
-): registration is StaticRegistration {
-  return !(registration[1] instanceof ResourceTemplate);
-}
-
 const resourceResultSchema = z.object({
   contents: z.array(
     z.object({
-      type: z.string(),
       uri: z.string(),
       mimeType: z.string().optional(),
       text: z.string(),
@@ -112,28 +84,44 @@ const resourceResultSchema = z.object({
 });
 
 function makeServer() {
-  const server = new McpServer({ name: "resource-test", version: "1.0.0" });
+  const server = new McpRegistration();
   const register = server.registerResource.bind(server);
-  vi.spyOn(server, "registerResource").mockImplementation((...args) => {
-    const registered = register(...args);
-    // SAFETY: Vitest retains only the SDK's last overload in its spy type. The actual
-    // registration arguments are one of the SDK's two overloads, discriminated by URI kind.
-    const registration = args as ResourceRegistration;
-    const [name, uriOrTemplate] = registration;
+  const registerProduct = server.registerProductResource.bind(server);
+  vi.spyOn(server, "registerResource").mockImplementation((name, uri, config, read) => {
+    const registered = register(name, uri, config, read);
+    testState.capturedResources.push({
+      name,
+      uriOrTemplate: uri,
+      handler: async (requested) =>
+        resourceResultSchema.parse(
+          await Effect.runPromise(
+            read(requested).pipe(
+              Effect.provideService(Shopper, testState.authContext?.props ?? null),
+            ),
+          ),
+        ),
+    });
 
-    const handler: ResourceHandler = async (uri) => {
-      const result = await authenticatedRequest((context) => {
-        if (isStaticRegistration(registration)) {
-          return Promise.resolve(registration[3](uri, context));
-        }
-
-        return Promise.resolve(registration[3](uri, {}, context));
-      }, testState.authContext);
-
-      return resourceResultSchema.parse(result);
-    };
-
-    testState.capturedResources.push({ name, uriOrTemplate, handler });
+    return registered;
+  });
+  vi.spyOn(server, "registerProductResource").mockImplementation((name, config, read, complete) => {
+    const registered = registerProduct(name, config, read, complete);
+    testState.capturedResources.push({
+      name,
+      uriOrTemplate: "shopping://product/{upc}",
+      handler: async (uri) =>
+        resourceResultSchema.parse(
+          await Effect.runPromise(
+            read(uri).pipe(Effect.provideService(Shopper, testState.authContext?.props ?? null)),
+          ),
+        ),
+      complete: (value) =>
+        Effect.runPromise(
+          complete(value).pipe(
+            Effect.provideService(Shopper, testState.authContext?.props ?? null),
+          ),
+        ),
+    });
 
     return registered;
   });
@@ -218,20 +206,13 @@ async function callResource(name: string, uri = "shopping://x") {
 }
 
 function getCompleteFn(name: string, field: string): CompleteFn {
-  const template = getResource(name).uriOrTemplate;
+  const complete = getResource(name).complete;
 
-  if (!(template instanceof ResourceTemplate)) {
-    throw new TypeError("Resource has no template");
-  }
-
-  const complete = template.completeCallback(field);
-
-  if (!complete) {
+  if (field !== "upc" || !complete) {
     throw new Error(`No completion for ${field}`);
   }
 
-  return (value) =>
-    authenticatedRequest(() => Promise.resolve(complete(value)), testState.authContext);
+  return complete;
 }
 
 function makeProductClient(overrides: ProductClientOverrides = {}) {

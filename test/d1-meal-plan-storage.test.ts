@@ -3,16 +3,17 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { aggregateMealPlan, type MealPlanDraft } from "@/domain/meal-plan.js";
 import { createD1MealPlanStore } from "@/utils/d1-meal-plan-storage.js";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
-import { ensureShoppingSchema } from "@test/d1-schema.js";
+import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
 
 beforeAll(ensureShoppingSchema);
 
-function shopper() {
+async function shopper() {
+  const db = await openTestShoppingDatabase();
   const userId = crypto.randomUUID();
 
   return {
-    plans: createD1MealPlanStore(env.SHOPPING_DB, userId),
-    lists: createD1ShoppingStore(env.SHOPPING_DB, userId).shoppingList,
+    plans: createD1MealPlanStore(db, userId),
+    lists: createD1ShoppingStore(db, userId).shoppingList,
   };
 }
 
@@ -46,7 +47,7 @@ const draft: MealPlanDraft = {
   decisions: [],
 };
 
-async function reviewed(plans: ReturnType<typeof shopper>["plans"], pantry = false) {
+async function reviewed(plans: Awaited<ReturnType<typeof shopper>>["plans"], pantry = false) {
   const plan = await plans.create(draft);
   const ingredient = aggregateMealPlan(plan).ingredients[0];
 
@@ -63,8 +64,8 @@ async function reviewed(plans: ReturnType<typeof shopper>["plans"], pantry = fal
 
 describe("saved meal plans", () => {
   it("resumes meal choices and isolates every operation by shopper", async () => {
-    const user = shopper();
-    const other = shopper();
+    const user = await shopper();
+    const other = await shopper();
     const plan = await reviewed(user.plans);
     expect(await user.plans.get(plan.id)).toEqual(plan);
     expect(await user.plans.list()).toMatchObject([{ id: plan.id, mealCount: 3, status: "draft" }]);
@@ -77,7 +78,7 @@ describe("saved meal plans", () => {
   });
 
   it("rejects outdated concurrent edits without losing the winning choice", async () => {
-    const { plans } = shopper();
+    const { plans } = await shopper();
     const plan = await plans.create(draft);
 
     const outcomes = await Promise.allSettled([
@@ -93,7 +94,7 @@ describe("saved meal plans", () => {
   });
 
   it("requires review again after servings change and preserves unrelated meals", async () => {
-    const { plans, lists } = shopper();
+    const { plans, lists } = await shopper();
     const plan = await reviewed(plans);
 
     const changed = await plans.update(plan.id, plan.version, {
@@ -111,7 +112,7 @@ describe("saved meal plans", () => {
   });
 
   it("prepares exactly one reviewed list across simultaneous calls and lost-response retries", async () => {
-    const { plans, lists } = shopper();
+    const { plans, lists } = await shopper();
     const plan = await reviewed(plans);
 
     const prepared = await Promise.all(
@@ -138,7 +139,7 @@ describe("saved meal plans", () => {
   });
 
   it("allows either an edit or preparation to win, never a stale or orphaned list", async () => {
-    const { plans, lists } = shopper();
+    const { plans, lists } = await shopper();
     const plan = await reviewed(plans);
 
     const outcomes = await Promise.allSettled([
@@ -153,7 +154,7 @@ describe("saved meal plans", () => {
   });
 
   it("finishes a pantry-only plan without creating a shopping list", async () => {
-    const { plans, lists } = shopper();
+    const { plans, lists } = await shopper();
     const plan = await reviewed(plans, true);
     const prepared = await plans.prepare(plan.id, plan.version);
     expect(prepared).toMatchObject({ status: "prepared" });
@@ -163,7 +164,7 @@ describe("saved meal plans", () => {
   });
 
   it("rolls back the plan claim if inserting its list fails", async () => {
-    const { plans, lists } = shopper();
+    const { plans, lists } = await shopper();
     const plan = await reviewed(plans);
     await env.SHOPPING_DB.exec(
       "CREATE TRIGGER reject_meal_list BEFORE INSERT ON shopping_lists BEGIN SELECT RAISE(ABORT, 'test list insert failure'); END",

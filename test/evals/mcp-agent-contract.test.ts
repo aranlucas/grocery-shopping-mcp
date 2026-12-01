@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { capturingServer, type CapturedTool } from "@test/capturing-server.js";
 import { makeContext } from "@test/tools/tool-test-harness.js";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { registerInventoryTools } from "@/tools/inventory.js";
 import { registerLocationTools } from "@/tools/location.js";
 import { registerMealPlanTools } from "@/tools/meal-plan.js";
 import { createD1MealPlanStore } from "@/utils/d1-meal-plan-storage.js";
-import { env } from "cloudflare:test";
+import { openTestShoppingDatabase } from "@test/d1-schema.js";
 import { registerOrderTools } from "@/tools/orders.js";
 import { registerProductTools } from "@/tools/product.js";
 import { registerShopTools } from "@/tools/shop.js";
@@ -36,13 +37,16 @@ function resourceUri(tool: CapturedTool): string | undefined {
   return parsed.success ? parsed.data.ui?.resourceUri : undefined;
 }
 
-function registerAllTools() {
+async function registerAllTools() {
   testState.capturedTools.length = 0;
   const deps = makeDependencies();
 
   registerCartTools(deps.server, deps);
   registerLocationTools(deps.server, deps);
-  registerMealPlanTools(deps.server, createD1MealPlanStore(env.SHOPPING_DB, "contract-user"));
+  registerMealPlanTools(
+    deps.server,
+    createD1MealPlanStore(await openTestShoppingDatabase(), "contract-user"),
+  );
   registerProductTools(deps.server, deps);
   registerInventoryTools(deps.server, deps);
   registerOrderTools(deps.server, deps);
@@ -64,10 +68,8 @@ function toolByName(tools: CapturedTool[], name: string): CapturedTool {
 }
 
 describe("MCP agent contract", () => {
-  it("exposes the redesigned workflow-first tool surface", () => {
-    const toolNames = registerAllTools()
-      .map((tool) => tool.name)
-      .toSorted();
+  it("exposes the redesigned workflow-first tool surface", async () => {
+    const toolNames = (await registerAllTools()).map((tool) => tool.name).toSorted();
 
     expect(toolNames).toEqual([
       "add_shopping_list_to_cart",
@@ -120,8 +122,8 @@ describe("MCP agent contract", () => {
     expect(toolNames).not.toContain("set_preferred_location");
   });
 
-  it("publishes compatible MCP App resource metadata", () => {
-    const appTools = registerAllTools().filter((tool) => resourceUri(tool));
+  it("publishes compatible MCP App resource metadata", async () => {
+    const appTools = (await registerAllTools()).filter((tool) => resourceUri(tool));
 
     expect(appTools.length).toBeGreaterThan(0);
     expect(appTools.map((tool) => tool.config._meta?.["ui/resourceUri"])).toEqual(
@@ -129,8 +131,8 @@ describe("MCP agent contract", () => {
     );
   });
 
-  it("gives every tool metadata and exact annotations", () => {
-    const tools = registerAllTools();
+  it("gives every tool metadata and exact annotations", async () => {
+    const tools = await registerAllTools();
 
     for (const tool of tools) {
       if (tool.name === "get_shopping_profile") {
@@ -189,8 +191,8 @@ describe("MCP agent contract", () => {
     }
   });
 
-  it("keeps UI resources paired with every app-backed tool", () => {
-    const tools = registerAllTools();
+  it("keeps UI resources paired with every app-backed tool", async () => {
+    const tools = await registerAllTools();
 
     const appBackedTools = [
       "add_shopping_list_to_cart",
@@ -217,65 +219,85 @@ describe("MCP agent contract", () => {
     expect(resourceUri(shoppingProfile)).toBeUndefined();
   });
 
-  it("models product search and shopping list validation in schemas", () => {
-    const tools = registerAllTools();
+  it("models product search and shopping list validation in schemas", async () => {
+    const tools = await registerAllTools();
     const searchProducts = toolByName(tools, "search_products");
     const createShoppingList = toolByName(tools, "create_shopping_list");
 
-    expect(searchProducts.config.inputSchema?.safeParse({}).success).toBe(false);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: ["0001111041700"],
-      }).success,
+      Result.isSuccess(Schema.decodeUnknownResult(searchProducts.config.inputSchema)({})),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: ["0001111041700"],
+        }),
+      ),
     ).toBe(true);
 
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: Array.from({ length: 10 }, (_, i) => `term-${i}`),
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: Array.from({ length: 10 }, (_, i) => `term-${i}`),
+        }),
+      ),
     ).toBe(true);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: Array.from({ length: 11 }, (_, i) => `term-${i}`),
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: Array.from({ length: 11 }, (_, i) => `term-${i}`),
+        }),
+      ),
     ).toBe(false);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: ["milk"],
-        providers: ["kroger"],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: ["milk"],
+          providers: ["kroger"],
+        }),
+      ),
     ).toBe(false);
     expect(
-      searchProducts.config.inputSchema?.safeParse({
-        terms: ["milk"],
-        stores: { kroger: "70500847" },
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(searchProducts.config.inputSchema)({
+          terms: ["milk"],
+          stores: { kroger: "70500847" },
+        }),
+      ),
     ).toBe(false);
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Empty",
-        items: [],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Empty",
+          items: [],
+        }),
+      ),
     ).toBe(false);
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Dinner",
-        items: [{ upc: "0001112223334", quantity: 1 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Dinner",
+          items: [{ upc: "0001112223334", quantity: 1 }],
+        }),
+      ),
     ).toBe(true);
     // Plain ingredients can reach a list without a Kroger UPC.
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Dinner",
-        items: [{ productName: "Milk", quantity: 1 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Dinner",
+          items: [{ productName: "Milk", quantity: 1 }],
+        }),
+      ),
     ).toBe(true);
     // But an item with neither identifier is not.
     expect(
-      createShoppingList.config.inputSchema?.safeParse({
-        name: "Dinner",
-        items: [{ quantity: 1 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(createShoppingList.config.inputSchema)({
+          name: "Dinner",
+          items: [{ quantity: 1 }],
+        }),
+      ),
     ).toBe(false);
   });
 });

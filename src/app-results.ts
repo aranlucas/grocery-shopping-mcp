@@ -1,268 +1,274 @@
-import type { CallToolResult } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
+import type { McpSchema } from "effect/ai";
+import { Predicate, Result, Schema } from "effect";
 import { mealPlanSchema } from "./domain/meal-plan.js";
 
 const APP_VIEW_META_KEY = "dev.aranlucas/view";
 
-const dealSchema = z.object({
-  title: z.string(),
-  details: z.string().optional(),
-  price: z.string().optional(),
-  savings: z.string().nullable().optional(),
-  validFrom: z.string().optional(),
-  validTill: z.string().optional(),
-  category: z.string(),
+const dealSchema = Schema.Struct({
+  title: Schema.String,
+  details: Schema.optional(Schema.String),
+  price: Schema.optional(Schema.String),
+  savings: Schema.optional(Schema.NullOr(Schema.String)),
+  validFrom: Schema.optional(Schema.String),
+  validTill: Schema.optional(Schema.String),
+  category: Schema.String,
 });
 
-const locationSchema = z.object({
-  locationId: z.string().optional(),
-  name: z.string().optional(),
-  chain: z.string().optional(),
-  address: z
-    .object({
-      addressLine1: z.string().optional(),
-      city: z.string().optional(),
-      state: z.string().optional(),
-      zipCode: z.string().optional(),
-    })
-    .optional(),
-  phone: z.string().optional(),
-  departments: z
-    .array(z.object({ name: z.string().optional(), phone: z.string().optional() }))
-    .optional(),
+const locationSchema = Schema.Struct({
+  locationId: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  chain: Schema.optional(Schema.String),
+  address: Schema.optional(
+    Schema.Struct({
+      addressLine1: Schema.optional(Schema.String),
+      city: Schema.optional(Schema.String),
+      state: Schema.optional(Schema.String),
+      zipCode: Schema.optional(Schema.String),
+    }),
+  ),
+  phone: Schema.optional(Schema.String),
+  departments: Schema.optional(
+    Schema.mutable(
+      Schema.Array(
+        Schema.Struct({
+          name: Schema.optional(Schema.String),
+          phone: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
+  ),
 });
 
-const productSchema = z.object({
-  upc: z.string().trim().min(1),
-  name: z.string(),
-  brand: z.string().optional(),
-  declarations: z.array(z.string()).optional(),
-  allergens: z.string().optional(),
-  ingredients: z.string().optional(),
-  category: z.string().optional(),
-  size: z.string().optional(),
-  price: z.number().optional(),
-  regularPrice: z.number().optional(),
-  imageUrl: z.string().optional(),
-  url: z.string().optional(),
-  available: z.boolean(),
-  pickup: z.boolean().optional(),
-  aisle: z
-    .object({
-      bayNumber: z.string().optional(),
-      description: z.string().optional(),
-      number: z.string().optional(),
-      sequenceNumber: z.string().optional(),
-      side: z.string().optional(),
-      shelfNumber: z.string().optional(),
-      shelfPositionInBay: z.string().optional(),
-    })
-    .optional(),
-});
-
-const pantryItemSchema = z.object({
-  productName: z.string(),
-  quantity: z.number(),
-  addedAt: z.string().optional(),
-  expiresAt: z.string().optional(),
-});
-
-const equipmentItemSchema = z.object({
-  equipmentName: z.string(),
-  category: z.string().optional(),
-  addedAt: z.string().optional(),
-});
-
-const shoppingListItemSchema = z.object({
-  productName: z.string(),
-  upc: z.string().optional(),
-  quantity: z.number(),
-  notes: z.string().optional(),
-  price: z.number().optional(),
-  id: z.string().optional(),
-  checked: z.boolean().optional(),
-});
-
-const shoppingListSummarySchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  itemCount: z.number(),
-  updatedAt: z.string(),
-});
-
-const cartViewItemSchema = z.object({
-  upc: z.string(),
-  productName: z.string().optional(),
-  quantity: z.number(),
-  modality: z.string().optional(),
-});
-
-const orderItemSchema = z.object({
-  upc: z.string().optional(),
-  productName: z.string(),
-  quantity: z.number(),
-  price: z.number().optional(),
-});
-
-const cartResultSchema = z
-  .object({
-    outcome: z.enum(["added", "already_added", "needs_match"]),
-    addedCount: z.number().int().nonnegative(),
-    requestedCount: z.number().int().nonnegative(),
-    listId: z.string().optional(),
-    name: z.string(),
-    items: z.array(
-      z.object({
-        upc: z.string(),
-        quantity: z.number(),
-        modality: z.enum(["PICKUP", "DELIVERY"]),
-        productName: z.string().optional(),
+const productSchema = Schema.Struct({
+  upc: Schema.Trim.check(Schema.isMinLength(1)),
+  name: Schema.String,
+  brand: Schema.optional(Schema.String),
+  declarations: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
+  allergens: Schema.optional(Schema.String),
+  ingredients: Schema.optional(Schema.String),
+  category: Schema.optional(Schema.String),
+  size: Schema.optional(Schema.String),
+  price: Schema.optional(Schema.Finite),
+  regularPrice: Schema.optional(Schema.Finite),
+  imageUrl: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  available: Schema.Boolean,
+  pickup: Schema.optional(Schema.Boolean),
+  aisle: Schema.mutableKey(
+    Schema.optional(
+      Schema.Struct({
+        bayNumber: Schema.optional(Schema.String),
+        description: Schema.optional(Schema.String),
+        number: Schema.optional(Schema.String),
+        sequenceNumber: Schema.optional(Schema.String),
+        side: Schema.optional(Schema.String),
+        shelfNumber: Schema.optional(Schema.String),
+        shelfPositionInBay: Schema.optional(Schema.String),
       }),
     ),
-    needsUpc: z.array(z.object({ productName: z.string(), quantity: z.number() })),
-    actionDetail: z.string().optional(),
-  })
-  .superRefine((value, ctx) => {
+  ),
+});
+
+const pantryItemSchema = Schema.Struct({
+  productName: Schema.String,
+  quantity: Schema.Finite,
+  addedAt: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.String),
+});
+
+const equipmentItemSchema = Schema.Struct({
+  equipmentName: Schema.String,
+  category: Schema.optional(Schema.String),
+  addedAt: Schema.optional(Schema.String),
+});
+
+const shoppingListItemSchema = Schema.Struct({
+  productName: Schema.String,
+  upc: Schema.optional(Schema.String),
+  quantity: Schema.Finite,
+  notes: Schema.optional(Schema.String),
+  price: Schema.optional(Schema.Finite),
+  id: Schema.optional(Schema.String),
+  checked: Schema.optional(Schema.Boolean),
+});
+
+const shoppingListSummarySchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  itemCount: Schema.Finite,
+  updatedAt: Schema.String,
+});
+
+const cartViewItemSchema = Schema.Struct({
+  upc: Schema.String,
+  productName: Schema.optional(Schema.String),
+  quantity: Schema.Finite,
+  modality: Schema.optional(Schema.String),
+});
+
+const orderItemSchema = Schema.Struct({
+  upc: Schema.optional(Schema.String),
+  productName: Schema.String,
+  quantity: Schema.Finite,
+  price: Schema.optional(Schema.Finite),
+});
+
+const cartResultSchema = Schema.Struct({
+  outcome: Schema.Literals(["added", "already_added", "needs_match"]),
+  addedCount: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
+  requestedCount: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
+  listId: Schema.optional(Schema.String),
+  name: Schema.String,
+  items: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({
+        upc: Schema.String,
+        quantity: Schema.Finite,
+        modality: Schema.Literals(["PICKUP", "DELIVERY"]),
+        productName: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+  needsUpc: Schema.mutable(
+    Schema.Array(Schema.Struct({ productName: Schema.String, quantity: Schema.Finite })),
+  ),
+  actionDetail: Schema.optional(Schema.String),
+}).check(
+  Schema.makeFilter((value) => {
     if (value.addedCount !== value.items.length) {
-      ctx.addIssue({
-        code: "custom",
+      return {
         path: ["addedCount"],
-        message: "addedCount must equal the number of returned cart items",
-      });
+        issue: "addedCount must equal the number of returned cart items",
+      };
     }
 
     if (value.addedCount > value.requestedCount) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["requestedCount"],
-        message: "requestedCount cannot be less than addedCount",
-      });
+      return { path: ["requestedCount"], issue: "requestedCount cannot be less than addedCount" };
     }
 
     if (value.outcome === "needs_match" && value.addedCount !== 0) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["outcome"],
-        message: "needs_match cannot report added cart items",
-      });
+      return { path: ["outcome"], issue: "needs_match cannot report added cart items" };
     }
 
     if (
       (value.outcome === "added" || value.outcome === "already_added") &&
       value.addedCount === 0
     ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["outcome"],
-        message: `${value.outcome} must report at least one cart item`,
-      });
+      return { path: ["outcome"], issue: `${value.outcome} must report at least one cart item` };
     }
-  });
+  }),
+);
 
 /** Shared wire contracts; view types are inferred so validation cannot drift. */
 export const appPayloadSchemas = {
-  meal_plan: z.object({ plan: mealPlanSchema }),
-  meal_plans: z.object({
-    plans: z.array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        mealCount: z.number().int(),
-        status: z.enum(["draft", "prepared"]),
-        updatedAt: z.string(),
-      }),
+  meal_plan: Schema.Struct({ plan: mealPlanSchema }),
+  meal_plans: Schema.Struct({
+    plans: Schema.mutable(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.String,
+          mealCount: Schema.Finite.check(Schema.isInt()),
+          status: Schema.Literals(["draft", "prepared"]),
+          updatedAt: Schema.String,
+        }),
+      ),
     ),
   }),
-  get_weekly_deals: z.object({
-    deals: z.array(dealSchema),
-    validFrom: z.string().optional(),
-    validTill: z.string().optional(),
-    cache: z.object({ state: z.enum(["miss", "fresh", "stale"]) }).optional(),
-    warnings: z.array(z.string()).optional(),
-    storeId: z.string().optional(),
+  get_weekly_deals: Schema.Struct({
+    deals: Schema.mutable(Schema.Array(dealSchema)),
+    validFrom: Schema.optional(Schema.String),
+    validTill: Schema.optional(Schema.String),
+    cache: Schema.optional(Schema.Struct({ state: Schema.Literals(["miss", "fresh", "stale"]) })),
+    warnings: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
+    storeId: Schema.optional(Schema.String),
   }),
-  search_stores: z.object({ stores: z.array(locationSchema) }),
-  get_store: z.object({ store: locationSchema }),
-  set_preferred_store: z.object({
-    store: z.object({
-      locationId: z.string(),
-      locationName: z.string(),
-      address: z.string(),
-      chain: z.string(),
-      setAt: z.string(),
+  search_stores: Schema.Struct({ stores: Schema.mutable(Schema.Array(locationSchema)) }),
+  get_store: Schema.Struct({ store: locationSchema }),
+  set_preferred_store: Schema.Struct({
+    store: Schema.Struct({
+      locationId: Schema.String,
+      locationName: Schema.String,
+      address: Schema.String,
+      chain: Schema.String,
+      setAt: Schema.String,
     }),
-    actionDetail: z.string(),
+    actionDetail: Schema.String,
   }),
-  search_products: z.object({
-    results: z.array(
-      z.object({
-        term: z.string(),
-        requestId: z.string().optional(),
-        quantity: z.number().int().positive().optional(),
-        flags: z.array(z.string()).optional(),
-        products: z.array(productSchema),
-        failed: z.boolean(),
-        error: z.string().optional(),
-      }),
+  search_products: Schema.Struct({
+    results: Schema.mutable(
+      Schema.Array(
+        Schema.Struct({
+          term: Schema.String,
+          requestId: Schema.optional(Schema.String),
+          quantity: Schema.optional(
+            Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThan(0)),
+          ),
+          flags: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
+          products: Schema.mutable(Schema.Array(productSchema)),
+          failed: Schema.Boolean,
+          error: Schema.optional(Schema.String),
+        }),
+      ),
     ),
-    totalProducts: z.number(),
+    totalProducts: Schema.Finite,
   }),
-  get_product: z.object({ product: productSchema }),
-  pantry: z.object({
-    items: z.array(pantryItemSchema),
-    actionDetail: z.string().optional(),
+  get_product: Schema.Struct({ product: productSchema }),
+  pantry: Schema.Struct({
+    items: Schema.mutable(Schema.Array(pantryItemSchema)),
+    actionDetail: Schema.optional(Schema.String),
   }),
-  kitchen_equipment: z.object({
-    items: z.array(equipmentItemSchema),
-    actionDetail: z.string().optional(),
+  kitchen_equipment: Schema.Struct({
+    items: Schema.mutable(Schema.Array(equipmentItemSchema)),
+    actionDetail: Schema.optional(Schema.String),
   }),
-  create_shopping_list: z.object({
-    listId: z.string(),
-    name: z.string(),
-    items: z.array(shoppingListItemSchema),
-    actionDetail: z.string().optional(),
-    fulfillment: z
-      .object({ storeId: z.string(), modality: z.enum(["PICKUP", "DELIVERY"]) })
-      .optional(),
+  create_shopping_list: Schema.Struct({
+    listId: Schema.String,
+    name: Schema.String,
+    items: Schema.mutable(Schema.Array(shoppingListItemSchema)),
+    actionDetail: Schema.optional(Schema.String),
+    fulfillment: Schema.optional(
+      Schema.Struct({ storeId: Schema.String, modality: Schema.Literals(["PICKUP", "DELIVERY"]) }),
+    ),
   }),
-  shopping_lists: z.object({ lists: z.array(shoppingListSummarySchema) }),
+  shopping_lists: Schema.Struct({ lists: Schema.mutable(Schema.Array(shoppingListSummarySchema)) }),
   add_shopping_list_to_cart: cartResultSchema,
-  view_cart: z.object({
-    source: z.enum(["live", "assistant"]),
-    historyWindow: z.object({ maxItems: z.number(), days: z.number() }).optional(),
-    cartId: z.string().optional(),
-    items: z.array(cartViewItemSchema),
-    note: z.string().optional(),
+  view_cart: Schema.Struct({
+    source: Schema.Literals(["live", "assistant"]),
+    historyWindow: Schema.optional(Schema.Struct({ maxItems: Schema.Finite, days: Schema.Finite })),
+    cartId: Schema.optional(Schema.String),
+    items: Schema.mutable(Schema.Array(cartViewItemSchema)),
+    note: Schema.mutableKey(Schema.optional(Schema.String)),
   }),
-  record_order: z.object({
-    orderId: z.string(),
-    items: z.array(orderItemSchema),
-    totalItems: z.number(),
-    estimatedTotal: z.number().optional(),
-    placedAt: z.string(),
-    locationId: z.string().optional(),
-    notes: z.string().optional(),
+  record_order: Schema.Struct({
+    orderId: Schema.String,
+    items: Schema.mutable(Schema.Array(orderItemSchema)),
+    totalItems: Schema.Finite,
+    estimatedTotal: Schema.optional(Schema.Finite),
+    placedAt: Schema.String,
+    locationId: Schema.optional(Schema.String),
+    notes: Schema.optional(Schema.String),
   }),
 };
 
-export type DealData = z.infer<typeof dealSchema>;
+export type DealData = (typeof dealSchema)["Type"];
 
-export type LocationData = z.infer<typeof locationSchema>;
+export type LocationData = (typeof locationSchema)["Type"];
 
-export type ProductData = z.infer<typeof productSchema>;
+export type ProductData = (typeof productSchema)["Type"];
 
-export type PantryItemData = z.infer<typeof pantryItemSchema>;
+export type PantryItemData = (typeof pantryItemSchema)["Type"];
 
-export type KitchenEquipmentItemData = z.infer<typeof equipmentItemSchema>;
+export type KitchenEquipmentItemData = (typeof equipmentItemSchema)["Type"];
 
-export type ShoppingListItemData = z.infer<typeof shoppingListItemSchema>;
+export type ShoppingListItemData = (typeof shoppingListItemSchema)["Type"];
 
-export type ShoppingListSummaryData = z.infer<typeof shoppingListSummarySchema>;
+export type ShoppingListSummaryData = (typeof shoppingListSummarySchema)["Type"];
 
-export type CartViewItemData = z.infer<typeof cartViewItemSchema>;
+export type CartViewItemData = (typeof cartViewItemSchema)["Type"];
 
 export type AppResultPayloads = {
-  [View in keyof typeof appPayloadSchemas]: z.infer<(typeof appPayloadSchemas)[View]>;
+  [View in keyof typeof appPayloadSchemas]: (typeof appPayloadSchemas)[View]["Type"];
 };
 
 export type AppViewName = keyof AppResultPayloads;
@@ -301,7 +307,9 @@ export type ShoppingListsContent = Extract<AppData, { view: "shopping_lists" }>;
 
 export type CartViewContent = Extract<AppData, { view: "view_cart" }>;
 
-const appViewNameSchema = z.keyof(z.object(appPayloadSchemas));
+function isAppViewName(value: unknown): value is AppViewName {
+  return Predicate.isString(value) && Object.hasOwn(appPayloadSchemas, value);
+}
 
 export function appResult<View extends AppViewName>(
   view: View,
@@ -313,22 +321,26 @@ export function appResult<View extends AppViewName>(
   };
 }
 
-export function parseAppResult(result: CallToolResult | null | undefined): AppData | null {
+type ViewResult = Pick<McpSchema.CallToolResult, "_meta" | "structuredContent"> & {
+  readonly content?: ReadonlyArray<unknown>;
+  readonly isError?: boolean;
+};
+
+export function parseAppResult(result: ViewResult | null | undefined): AppData | null {
   const structuredContent = result?.structuredContent;
 
-  const parsedView = appViewNameSchema.safeParse(result?._meta?.[APP_VIEW_META_KEY]);
+  const view = result?._meta?.[APP_VIEW_META_KEY];
 
-  if (!structuredContent || !parsedView.success) {
+  if (!structuredContent || !isAppViewName(view)) {
     return null;
   }
 
-  const view = parsedView.data;
-  const parsed = appPayloadSchemas[view].safeParse(structuredContent);
+  const parsed = Schema.decodeUnknownResult(appPayloadSchemas[view])(structuredContent);
 
-  if (!parsed.success) {
+  if (!Result.isSuccess(parsed)) {
     return null;
   }
 
   // SAFETY: the finite validated view key selects precisely its associated payload schema, preserving the AppData discriminator/payload correlation.
-  return { ...parsed.data, view } as AppData;
+  return { ...parsed.success, view } as AppData;
 }

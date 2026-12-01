@@ -1,4 +1,5 @@
-import { ResultAsync, okAsync } from "neverthrow";
+import { Effect, Result } from "effect";
+import { runResult } from "../../utils/result.js";
 
 import type { AppError } from "../../errors.js";
 import type { KvLike } from "../../utils/kv.js";
@@ -33,8 +34,8 @@ export type CacheReadResult =
  * cache object whose missing-binding behavior is a normal cache miss.
  */
 export interface WeeklyDealsCache {
-  read(key: string): ResultAsync<CacheReadResult, AppError>;
-  write(key: string, data: QfcDealsApiResponse): ResultAsync<void, AppError>;
+  read(key: string): Promise<Result.Result<CacheReadResult, AppError>>;
+  write(key: string, data: QfcDealsApiResponse): Promise<Result.Result<void, AppError>>;
 }
 
 export function buildWeeklyDealsCacheKey(params: WeeklyDealsCacheParams): string {
@@ -55,42 +56,43 @@ export function parseWeeklyDealsCacheEntry(raw: string | null): WeeklyDealsCache
     return null;
   }
 
-  return safeJsonParseWithSchema(raw, weeklyDealCacheEntrySchema).match(
-    (entry) => entry,
-    () => null,
-  );
+  return Result.getOrElse(safeJsonParseWithSchema(raw, weeklyDealCacheEntrySchema), () => null);
 }
 
 export function readWeeklyDealsCache(
   kv: KvLike,
   key: string,
-): ResultAsync<CacheReadResult, AppError> {
-  return ResultAsync.fromThrowable(
-    () => kv.get(key),
-    (error) =>
-      storageError(
-        `Failed to read cache: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-      ),
-  )().map((raw) => {
-    const entry = parseWeeklyDealsCacheEntry(raw);
+): Promise<Result.Result<CacheReadResult, AppError>> {
+  return runResult(
+    Effect.tryPromise({
+      try: () => kv.get(key),
+      catch: (error) =>
+        storageError(
+          `Failed to read cache: ${error instanceof Error ? error.message : String(error)}`,
+          error,
+        ),
+    }).pipe(
+      Effect.map((raw) => {
+        const entry = parseWeeklyDealsCacheEntry(raw);
 
-    if (!entry) {
-      return { kind: "miss" as const };
-    }
+        if (!entry) {
+          return { kind: "miss" as const };
+        }
 
-    const now = Date.now();
+        const now = Date.now();
 
-    if (now <= entry.freshUntil) {
-      return { kind: "fresh" as const, entry };
-    }
+        if (now <= entry.freshUntil) {
+          return { kind: "fresh" as const, entry };
+        }
 
-    if (now <= entry.staleUntil) {
-      return { kind: "stale" as const, entry };
-    }
+        if (now <= entry.staleUntil) {
+          return { kind: "stale" as const, entry };
+        }
 
-    return { kind: "miss" as const };
-  });
+        return { kind: "miss" as const };
+      }),
+    ),
+  );
 }
 
 export function getLatestCircularEndTime(result: QfcDealsApiResponse): number | null {
@@ -110,7 +112,7 @@ export function writeWeeklyDealsCache(
   kv: KvLike,
   key: string,
   data: QfcDealsApiResponse,
-): ResultAsync<void, AppError> {
+): Promise<Result.Result<void, AppError>> {
   const now = Date.now();
   const eventEnd = getLatestCircularEndTime(data);
   const freshUntil = eventEnd ?? now + FALLBACK_FRESH_CACHE_MS;
@@ -126,21 +128,23 @@ export function writeWeeklyDealsCache(
 
   const expiration = Math.max(Math.ceil(staleUntil / 1000), Math.ceil(now / 1000) + 60);
 
-  return ResultAsync.fromThrowable(
-    () => kv.put(key, JSON.stringify(entry), { expiration }),
-    (error) =>
-      storageError(
-        `Cache write failed: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-      ),
-  )();
+  return runResult(
+    Effect.tryPromise({
+      try: () => kv.put(key, JSON.stringify(entry), { expiration }),
+      catch: (error) =>
+        storageError(
+          `Cache write failed: ${error instanceof Error ? error.message : String(error)}`,
+          error,
+        ),
+    }),
+  );
 }
 
 export function createWeeklyDealsCache(kv: KvLike | null): WeeklyDealsCache {
   if (!kv) {
     return {
-      read: () => okAsync({ kind: "miss" as const }),
-      write: () => okAsync(undefined),
+      read: () => Promise.resolve(Result.succeed({ kind: "miss" as const })),
+      write: () => Promise.resolve(Result.succeed(undefined)),
     };
   }
 

@@ -1,17 +1,22 @@
-import createClient from "openapi-fetch";
-import type { paths as CartPaths } from "@/services/kroger/cart.js";
-import type { paths as ProductPaths } from "@/services/kroger/product.js";
-import type { paths as LocationPaths } from "@/services/kroger/location.js";
+import { createKrogerClients } from "@/services/kroger/client.js";
 
 type TestFetch = (request: Request) => Promise<Response>;
 
-const baseUrl = "https://kroger-test.invalid";
+function testClients(fetch: TestFetch) {
+  return createKrogerClients(
+    () => ({ accessToken: "test-token", tokenExpiresAt: Infinity }),
+    null,
+    undefined,
+    undefined,
+    { baseUrl: "https://kroger-test.invalid", fetch },
+  );
+}
 
-export const cartClient = (fetch: TestFetch) => createClient<CartPaths>({ baseUrl, fetch });
+export const cartClient = (fetch: TestFetch) => testClients(fetch).cartClient;
 
-export const productClient = (fetch: TestFetch) => createClient<ProductPaths>({ baseUrl, fetch });
+export const productClient = (fetch: TestFetch) => testClients(fetch).productClient;
 
-export const locationClient = (fetch: TestFetch) => createClient<LocationPaths>({ baseUrl, fetch });
+export const locationClient = (fetch: TestFetch) => testClients(fetch).locationClient;
 
 export type ProductRequestParameters = {
   params: {
@@ -31,7 +36,7 @@ export type ProductRequest = (
   options: ProductRequestParameters,
 ) => Promise<ApiFixture>;
 
-/** Existing scenario callbacks now receive requests serialized by the real OpenAPI client. */
+/** Existing scenario callbacks now receive requests serialized by the Effect HTTP client. */
 export function productClientWith(get: ProductRequest) {
   return productClient(async (request) => {
     if (request.method !== "GET") {

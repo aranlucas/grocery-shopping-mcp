@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { Result, Schema } from "effect";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { OrderRecord } from "@/domain/shopping.js";
@@ -8,7 +8,7 @@ import { appPayloadSchemas } from "@/app-results.js";
 import { registerOrderTools, recordOrderInputSchema } from "@/tools/orders.js";
 import { parseToolPayload } from "@test/app-payload.js";
 import { strictFake } from "@test/strict-fake.js";
-import { ensureShoppingSchema } from "@test/d1-schema.js";
+import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
 import {
   getCapturedHandler,
@@ -33,7 +33,7 @@ describe("order storage-backed tools", () => {
   });
 
   it("records a retried orderId once and rejects reuse for different items", async () => {
-    const shopper = createD1ShoppingStore(env.SHOPPING_DB, crypto.randomUUID());
+    const shopper = createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());
     registerOrders(makeContext(makeStorage({ orderHistory: shopper.orderHistory })));
     const record = getCapturedHandler("record_order");
     const items = [{ productName: "Milk", quantity: 2 }];
@@ -170,25 +170,35 @@ describe("order storage-backed tools", () => {
     const config = tool.config;
 
     expect(
-      config.inputSchema.safeParse({
-        items: [{ productName: "Apples", quantity: 2 }],
-      }).success,
-    ).toBe(true);
-    expect(recordOrderInputSchema.safeParse({ items: [{ quantity: 2 }] }).success).toBe(false);
-    expect(
-      config.inputSchema.safeParse({
-        items: [{ upc: "0000000000001", productName: "Apples", quantity: 2 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({
+          items: [{ productName: "Apples", quantity: 2 }],
+        }),
+      ),
     ).toBe(true);
     expect(
-      config.inputSchema.safeParse({
-        items: [{ productId: "0000000000001", productName: "Apples", quantity: 2 }],
-      }).success,
+      Result.isSuccess(
+        Schema.decodeUnknownResult(recordOrderInputSchema)({ items: [{ quantity: 2 }] }),
+      ),
+    ).toBe(false);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({
+          items: [{ upc: "0000000000001", productName: "Apples", quantity: 2 }],
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(config.inputSchema)({
+          items: [{ productId: "0000000000001", productName: "Apples", quantity: 2 }],
+        }),
+      ),
     ).toBe(false);
   });
 
   it("normalizes record_order upcs at the schema boundary", () => {
-    const parsed = recordOrderInputSchema.parse({
+    const parsed = Schema.decodeUnknownSync(recordOrderInputSchema)({
       items: [{ upc: "1", productName: "Apples", quantity: 2 }],
     });
 

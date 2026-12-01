@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { memoryKv } from "@test/memory-kv.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -19,8 +20,8 @@ describe("createWeeklyDealsCache", () => {
     const read = await cache.read("weekly-deals");
     const write = await cache.write("weekly-deals", weeklyDeals);
 
-    expect(read._unsafeUnwrap()).toEqual({ kind: "miss" });
-    expect(write.isOk()).toBe(true);
+    expect(Result.getOrThrow(read)).toEqual({ kind: "miss" });
+    expect(Result.isSuccess(write)).toBe(true);
   });
 
   it("adapts KV reads and writes while preserving the cache freshness policy", async () => {
@@ -41,8 +42,8 @@ describe("createWeeklyDealsCache", () => {
     const write = await cache.write(key, weeklyDeals);
     const read = await cache.read(key);
 
-    expect(write.isOk()).toBe(true);
-    expect(read._unsafeUnwrap()).toMatchObject({
+    expect(Result.isSuccess(write)).toBe(true);
+    expect(Result.getOrThrow(read)).toMatchObject({
       kind: "fresh",
       entry: { data: weeklyDeals },
     });
@@ -55,6 +56,6 @@ describe("createWeeklyDealsCache", () => {
 
     const result = await createWeeklyDealsCache(kv).read("bad-entry");
 
-    expect(result._unsafeUnwrap()).toEqual({ kind: "miss" });
+    expect(Result.getOrThrow(result)).toEqual({ kind: "miss" });
   });
 });

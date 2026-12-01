@@ -1,6 +1,6 @@
-import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
-import type { McpServer } from "@modelcontextprotocol/server";
-import * as z from "zod/v4";
+import { registerEffectAppTool } from "../utils/effect-mcp.js";
+import type { McpRegistration } from "../utils/effect-mcp.js";
+import { Schema, Effect, Struct } from "effect";
 import { appResult } from "../app-results.js";
 import {
   aggregateMealPlan,
@@ -12,42 +12,50 @@ import {
 import { AppErrorException, storageError, validationError } from "../errors.js";
 import type { MealPlanStore } from "../utils/d1-meal-plan-storage.js";
 import { getProps } from "../utils/request-identity.js";
-import { toMcpError } from "../utils/mcp-result.js";
+
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
 
-const planIdSchema = z.string().trim().min(1).max(200);
+const planIdSchema = Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200));
 
-const expectedVersionSchema = z
-  .number()
-  .int()
-  .positive()
-  .describe("Version from the last get/update result; reload after a conflict.");
+const expectedVersionSchema = Schema.Finite.check(Schema.isInt())
+  .check(Schema.isGreaterThan(0))
+  .pipe(
+    Schema.annotateEncoded({
+      description: "Version from the last get/update result; reload after a conflict.",
+    }),
+  );
 
-export const createMealPlanInputSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-  storeId: storeIdSchema.describe(
-    "Explicit store for product review, usually the saved preferred store.",
+export const createMealPlanInputSchema = Schema.Struct({
+  name: Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
+  storeId: storeIdSchema.pipe(
+    Schema.annotateEncoded({
+      description: "Explicit store for product review, usually the saved preferred store.",
+    }),
   ),
-  modality: z.enum(["PICKUP", "DELIVERY"]).default("PICKUP"),
-  meals: z
-    .array(mealSchema.omit({ id: true }))
-    .min(1)
-    .max(7)
-    .describe(
-      "Recipe quantities are for baseServings, scaled to servings. Keep explicit ingredient units; do not infer units from pantry inventory.",
+  modality: Schema.Literals(["PICKUP", "DELIVERY"]).pipe(
+    Schema.withDecodingDefaultType(Effect.succeed("PICKUP" as const)),
+  ),
+  meals: Schema.mutable(Schema.Array(Schema.Struct(Struct.omit(mealSchema.fields, ["id"]))))
+    .check(Schema.isMinLength(1))
+    .check(Schema.isMaxLength(7))
+    .pipe(
+      Schema.annotateEncoded({
+        description:
+          "Recipe quantities are for baseServings, scaled to servings. Keep explicit ingredient units; do not infer units from pantry inventory.",
+      }),
     ),
 });
 
-export const getMealPlanInputSchema = z.object({ planId: planIdSchema.optional() });
+export const getMealPlanInputSchema = Schema.Struct({ planId: Schema.optional(planIdSchema) });
 
-export const updateMealPlanInputSchema = z.object({
+export const updateMealPlanInputSchema = Schema.Struct({
   planId: planIdSchema,
   expectedVersion: expectedVersionSchema,
   change: mealPlanChangeSchema,
 });
 
-export const prepareMealPlanInputSchema = z.object({
+export const prepareMealPlanInputSchema = Schema.Struct({
   planId: planIdSchema,
   expectedVersion: expectedVersionSchema,
 });
@@ -84,30 +92,34 @@ function planResult(plan: MealPlan) {
 }
 
 /** Keep domain/conflict errors actionable and never expose database exceptions. */
-async function runPlanOperation(operation: () => Promise<MealPlan>) {
-  getProps();
+function runPlanOperation(operation: () => Promise<MealPlan>) {
+  return Effect.gen(function* () {
+    yield* getProps;
 
-  try {
-    return planResult(await operation());
-  } catch (error) {
-    if (error instanceof AppErrorException) {
-      return toMcpError(error.appError);
-    }
+    const plan = yield* Effect.tryPromise({
+      try: operation,
+      catch: (cause) => {
+        if (cause instanceof AppErrorException) {
+          return cause.appError;
+        }
 
-    if (error instanceof MealPlanValidationError) {
-      return toMcpError(validationError(error.message));
-    }
+        if (cause instanceof MealPlanValidationError) {
+          return validationError(cause.message);
+        }
 
-    return toMcpError(
-      storageError(
-        "Could not load or save the meal plan. Use get_meal_plan to check its saved state before retrying.",
-      ),
-    );
-  }
+        return storageError(
+          "Could not load or save the meal plan. Use get_meal_plan to check its saved state before retrying.",
+          cause,
+        );
+      },
+    });
+
+    return planResult(plan);
+  });
 }
 
 /** Resumable meal planning uses the existing shopper identity and shopping-list checkout. */
-export function registerMealPlanTools(server: McpServer, plans: MealPlanStore): void {
+export function registerMealPlanTools(server: McpRegistration, plans: MealPlanStore): void {
   const ui = { ui: { resourceUri: APP_VIEW_URI } };
 
   const annotations = {
@@ -117,7 +129,7 @@ export function registerMealPlanTools(server: McpServer, plans: MealPlanStore): 
     openWorldHint: false,
   };
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "create_meal_plan",
     {
@@ -141,7 +153,7 @@ export function registerMealPlanTools(server: McpServer, plans: MealPlanStore): 
       ),
   );
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "get_meal_plan",
     {
@@ -152,15 +164,18 @@ export function registerMealPlanTools(server: McpServer, plans: MealPlanStore): 
       _meta: ui,
       annotations: { ...annotations, readOnlyHint: true, idempotentHint: true },
     },
-    async ({ planId }) => {
-      if (planId) {
-        return runPlanOperation(() => plans.get(planId));
-      }
+    ({ planId }) =>
+      Effect.gen(function* () {
+        if (planId) {
+          return yield* runPlanOperation(() => plans.get(planId));
+        }
 
-      getProps();
+        yield* getProps;
 
-      try {
-        const saved = await plans.list();
+        const saved = yield* Effect.tryPromise({
+          try: () => plans.list(),
+          catch: (cause) => storageError("Could not load meal plans. Retry get_meal_plan.", cause),
+        });
 
         return {
           content: [
@@ -178,13 +193,10 @@ export function registerMealPlanTools(server: McpServer, plans: MealPlanStore): 
           ],
           ...appResult("meal_plans", { plans: saved }),
         };
-      } catch {
-        return toMcpError(storageError("Could not load meal plans. Retry get_meal_plan."));
-      }
-    },
+      }),
   );
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "update_meal_plan",
     {
@@ -199,7 +211,7 @@ export function registerMealPlanTools(server: McpServer, plans: MealPlanStore): 
       runPlanOperation(() => plans.update(planId, expectedVersion, change)),
   );
 
-  registerAppTool(
+  registerEffectAppTool(
     server,
     "prepare_meal_plan",
     {

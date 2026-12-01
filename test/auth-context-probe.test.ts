@@ -1,4 +1,5 @@
-import { getProps } from "@/utils/request-identity.js";
+import { Effect } from "effect";
+import { Shopper, getProps } from "@/utils/request-identity.js";
 import { authenticatedRequest } from "@test/authenticated-request.js";
 import { expect, it } from "vitest";
 
@@ -20,7 +21,7 @@ it("validates the real request context and preserves the numeric contract", asyn
       };
 
       await expect(
-        authenticatedRequest(() => Promise.resolve(getProps()), { props }),
+        Effect.runPromise(getProps.pipe(Effect.provideService(Shopper, props))),
       ).resolves.toEqual(props);
     }),
   );

@@ -1,13 +1,13 @@
+import { Result } from "effect";
 import { applyListEdit } from "@/domain/list-edit.js";
 import { cartClient, productClient, locationClient } from "@test/kroger-clients.js";
 
 import { getQfcWeeklyDeals } from "@/services/qfc-weekly-deals.js";
 import { capturingServer } from "@test/capturing-server.js";
-import { ok } from "neverthrow";
 import { cartOperationStore } from "@test/cart-operation-store.js";
 
 import type { ProductService } from "@/services/kroger/product-service.js";
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpRegistration } from "@/utils/effect-mcp.js";
 import type { KrogerClients } from "@/services/kroger/client.js";
 import type { WeeklyDealsLoadParams, WeeklyDealsLoader } from "@/services/weekly-deals/service.js";
 import type { WeeklyDealsCache } from "@/services/weekly-deals/cache.js";
@@ -301,13 +301,14 @@ export function makeProductService(
     getProduct: () => {
       throw new Error("ProductService.getProduct stub not configured for this test");
     },
-    enrichProductNames: async (upcs: string[]) => ok(upcs.map((upc) => nameByUpc[upc] ?? null)),
-    resolveProducts: async () => ok({ results: [], exactUpcs: new Set<string>() }),
+    enrichProductNames: async (upcs: string[]) =>
+      Result.succeed(upcs.map((upc) => nameByUpc[upc] ?? null)),
+    resolveProducts: async () => Result.succeed({ results: [], exactUpcs: new Set<string>() }),
   };
 }
 
 export type ToolTestContext = {
-  server: McpServer;
+  server: McpRegistration;
   cartClient: KrogerClients["cartClient"];
   productClient: KrogerClients["productClient"];
   locationClient: KrogerClients["locationClient"];

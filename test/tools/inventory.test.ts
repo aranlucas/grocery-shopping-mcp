@@ -1,3 +1,4 @@
+import { Result, Schema } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ShoppingStore } from "@/utils/shopping-store.js";
@@ -44,9 +45,11 @@ describe("inventory and profile tools", () => {
 
     const { inputSchema } = getCapturedTool("update_inventory").config;
 
-    expect(inputSchema.safeParse({}).success).toBe(false);
-    expect(inputSchema.safeParse({ pantry: {} }).success).toBe(false);
-    expect(inputSchema.safeParse({ pantry: { add: [] } }).success).toBe(false);
+    expect(Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({}))).toBe(false);
+    expect(Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({ pantry: {} }))).toBe(false);
+    expect(Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({ pantry: { add: [] } }))).toBe(
+      false,
+    );
   });
 
   it("uses up and removes pantry items, with no clear-all path", async () => {
@@ -76,7 +79,9 @@ describe("inventory and profile tools", () => {
 
     const { inputSchema } = getCapturedTool("update_inventory").config;
 
-    expect(inputSchema.safeParse({ pantry: { all: true } }).success).toBe(false);
+    expect(
+      Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({ pantry: { all: true } })),
+    ).toBe(false);
   });
 
   it("throws when inventory tools are used outside an authenticated request", async () => {

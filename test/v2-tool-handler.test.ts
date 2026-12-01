@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { Effect, Schema, SchemaTransformation } from "effect";
+import { CoercedNumber } from "@/utils/schema.js";
 import {
   wrapV2ToolHandler,
   wrapRawV2ToolHandler,
@@ -8,17 +9,20 @@ import {
 
 describe("tool test input boundary", () => {
   const config = {
-    inputSchema: z
-      .object({
-        quantity: z.coerce.number().int().min(1).default(1),
-        code: z
-          .string()
-          .trim()
-          .transform((value) => value.toUpperCase()),
-      })
-      .refine((input) => input.code !== "FORBIDDEN", {
-        message: "Forbidden code",
-      }),
+    inputSchema: Schema.Struct({
+      quantity: CoercedNumber.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)).pipe(
+        Schema.withDecodingDefaultType(Effect.succeed(1)),
+      ),
+      code: Schema.Trim.pipe(
+        Schema.decodeTo(
+          Schema.String,
+          SchemaTransformation.transform({
+            decode: (code) => code.toUpperCase(),
+            encode: (code) => code,
+          }),
+        ),
+      ),
+    }).check(Schema.makeFilter((input) => input.code !== "FORBIDDEN" || "Forbidden code")),
   };
 
   it("applies defaults, coercions and transformations before invoking the callback", async () => {
@@ -40,7 +44,7 @@ describe("tool test input boundary", () => {
 
     const call = wrapV2ToolHandler(handler, config);
     await expect(call({ code: "FORBIDDEN" })).rejects.toThrow("Forbidden code");
-    await expect(call({ code: "milk", quantity: 0 })).rejects.toThrow("Too small");
+    await expect(call({ code: "milk", quantity: 0 })).rejects.toThrow("greater than or equal to 1");
     expect(handler).not.toHaveBeenCalled();
   });
 

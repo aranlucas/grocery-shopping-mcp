@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { WEEKLY_DEALS_FETCH } from "../services/weekly-deals/service.js";
 import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
 
@@ -18,11 +19,11 @@ export async function getMealPlanningDeals(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
 
-  if (result.isErr()) {
-    return `\nWeekly deals unavailable: ${result.error.message}\nContinue with pantry context; use get_weekly_deals to retry.`;
+  if (Result.isFailure(result)) {
+    return `\nWeekly deals unavailable: ${result.failure.message}\nContinue with pantry context; use get_weekly_deals to retry.`;
   }
 
-  const { data, cacheState } = result.value;
+  const { data, cacheState } = result.success;
   const deals = data.deals.slice(0, MEAL_PLANNING_DEAL_LIMIT);
 
   const parts = [

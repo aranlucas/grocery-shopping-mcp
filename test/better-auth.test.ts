@@ -1,12 +1,19 @@
 import { SELF, env, reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
-import { getMcpAuthContext } from "agents/mcp/server";
+import { Effect, Schema } from "effect";
+import { McpRegistration } from "@/utils/effect-mcp.js";
+import { getProps } from "@/utils/request-identity.js";
+import { APP_VIEW_URI } from "@/utils/view-resource.js";
 import * as composition from "@/composition.js";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { authIdentity, validateAccessToken } from "@/services/better-auth.js";
+import { authIdentity, SigningKeys, validateAccessToken } from "@/services/better-auth.js";
+import { app } from "@/server.js";
 import { krogerToken } from "@/services/kroger-token.js";
-import { fixtureJwks, fixtureToken, seedKrogerConnection } from "@test/better-auth-fixture.js";
+import {
+  fixtureJwksResponse,
+  fixtureToken,
+  seedKrogerConnection,
+} from "@test/better-auth-fixture.js";
 import { ensureShoppingSchema } from "@test/d1-schema.js";
 
 const appOrigin = new URL(env.MCP_RESOURCE_URL).origin;
@@ -61,10 +68,9 @@ describe("Better Auth resource server", () => {
   beforeEach(async () => {
     await reset();
     await env.AUTH.fetch("https://auth-stub/reset");
-    const jwks = await fixtureJwks();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => Response.json(jwks)),
+      vi.fn(() => fixtureJwksResponse()),
     );
   });
   afterEach(() => {
@@ -208,10 +214,14 @@ describe("Better Auth resource server", () => {
     { aud: "https://example.com" },
     { sub: undefined },
     { client_id: undefined },
+    { client_id: undefined, azp: "authorized-party" },
     { scope: undefined },
+    { scope: "" },
+    { scope: "mcp:tools  openid" },
     { iat: Math.floor(Date.now() / 1000) + 300 },
     { cnf: { jkt: "unverified-proof" } },
   ])("rejects invalid JWT claims %j", async (claims) => {
+    await seedKrogerConnection();
     const token = await fixtureToken("user", claims);
     expect((await SELF.fetch(mcpRequest(token))).status).toBe(401);
   });
@@ -251,6 +261,12 @@ describe("Better Auth resource server", () => {
   });
 
   it("distinguishes a signing-key service outage from invalid credentials", async () => {
+    await seedKrogerConnection();
+    const warmResponse = await SELF.fetch(mcpRequest(await fixtureToken()));
+
+    expect(warmResponse.status).toBe(200);
+    await warmResponse.text();
+
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -259,16 +275,23 @@ describe("Better Auth resource server", () => {
     );
 
     await expect(
-      validateAccessToken(
-        { ...env, BETTER_AUTH_JWKS_URL: "https://unavailable.example/jwks" },
-        env.MCP_RESOURCE_URL,
-        await fixtureToken(),
+      Effect.runPromise(
+        validateAccessToken(
+          { ...env, BETTER_AUTH_JWKS_URL: "https://unavailable.example/jwks" },
+          env.MCP_RESOURCE_URL,
+          await fixtureToken(),
+        ).pipe(Effect.provide(SigningKeys.layer)),
       ),
-    ).rejects.toThrow("key service unavailable");
+    ).rejects.toMatchObject({
+      reason: {
+        _tag: "KeySetUnavailable",
+        cause: { cause: { message: "key service unavailable" } },
+      },
+    });
 
-    const response = await SELF.fetch(
-      mcpRequest(await fixtureToken("user", {}, "at+jwt", "uncached-key")),
-    );
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
+
+    const response = await SELF.fetch(mcpRequest(await fixtureToken()));
 
     expect(response.status).toBe(503);
     expect(response.headers.get("WWW-Authenticate")).toBeNull();
@@ -277,7 +300,9 @@ describe("Better Auth resource server", () => {
   it("keeps the verified subject and OAuth client separate from Kroger credentials", async () => {
     const token = await fixtureToken("subject-a", { client_id: "client-a" });
 
-    const validated = await validateAccessToken(env, env.MCP_RESOURCE_URL, token);
+    const validated = await Effect.runPromise(
+      validateAccessToken(env, env.MCP_RESOURCE_URL, token).pipe(Effect.provide(SigningKeys.layer)),
+    );
 
     expect(validated).toMatchObject({
       props: authIdentity(env.BETTER_AUTH_ISSUER, "subject-a"),
@@ -286,6 +311,45 @@ describe("Better Auth resource server", () => {
     });
     expect(JSON.stringify(validated)).not.toContain("refreshToken");
     expect(JSON.stringify(validated)).not.toContain("kroger-access-token");
+  });
+
+  it("keeps the provider's authorized party as the cart client identity", async () => {
+    const token = await fixtureToken("subject-a", {
+      client_id: "original-client",
+      azp: "authorized-party",
+    });
+
+    const identity = await Effect.runPromise(
+      validateAccessToken(env, env.MCP_RESOURCE_URL, token).pipe(Effect.provide(SigningKeys.layer)),
+    );
+
+    expect(identity?.clientId).toBe("authorized-party");
+  });
+
+  it("shares a cold signing-key fetch across authenticated requests", async () => {
+    const jwksUrl = "https://auth.example/shared-jwks";
+
+    const fetchKeys = vi.fn(async () => {
+      await scheduler.wait(1);
+
+      return fixtureJwksResponse(jwksUrl);
+    });
+
+    vi.stubGlobal("fetch", fetchKeys);
+    await seedKrogerConnection();
+
+    const request = mcpRequest(await fixtureToken());
+    const init = { method: request.method, headers: request.headers, body: await request.text() };
+    const bindings = { ...env, BETTER_AUTH_JWKS_URL: jwksUrl };
+
+    const responses = await Promise.all([
+      app.request("/mcp", init, bindings),
+      app.request("/mcp", init, bindings),
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+    await Promise.all(responses.map((response) => response.text()));
   });
 
   it("challenges users to sign in again when Kroger is not linked", async () => {
@@ -350,24 +414,16 @@ describe("Better Auth resource server", () => {
     async ({ clientId, extraClaims }) => {
       await seedKrogerConnection("subject-a");
       vi.spyOn(composition, "buildServer").mockImplementation((_env, context) => {
-        const server = new McpServer({
-          name: "auth-context-probe",
-          version: "1",
-        });
+        const server = new McpRegistration(context.props);
+        server.registerTool("probe", { inputSchema: Schema.Struct({}) }, () =>
+          Effect.map(getProps, ({ id }) => ({
+            content: [
+              { type: "text", text: JSON.stringify({ userId: id, clientId: context.clientId }) },
+            ],
+          })),
+        );
 
-        server.registerTool("probe", {}, async () => ({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                userId: getMcpAuthContext()?.props.id,
-                clientId: context.authInfo?.clientId,
-              }),
-            },
-          ],
-        }));
-
-        return server;
+        return Effect.succeed(server);
       });
 
       // Auth's exchange preserves the user/session claims but sets client_id to the exchanging service.
@@ -401,6 +457,17 @@ describe("Better Auth resource server", () => {
     const client = await connectClient(token);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toContain("get_shopping_profile");
+    expect(tools.find((tool) => tool.name === "search_products")?._meta).toMatchObject({
+      ui: { resourceUri: APP_VIEW_URI },
+      "ui/resourceUri": APP_VIEW_URI,
+    });
+    expect((await client.listResourceTemplates()).resourceTemplates).toContainEqual(
+      expect.objectContaining({ uriTemplate: "shopping://product/{upc}" }),
+    );
+    const prompt = await client.getPrompt({ name: "shop_recipe_ingredients", arguments: {} });
+    const message = prompt.messages[0]?.content;
+    expect(message?.type).toBe("text");
+    expect(message?.type === "text" ? message.text : "").toContain("classic apple pie");
     expect(
       (await client.callTool({ name: "get_shopping_profile", arguments: {} })).isError,
     ).toBeFalsy();

@@ -1,52 +1,61 @@
-import * as z from "zod/v4";
+import { strictStruct } from "../utils/schema.js";
+import { Result, Schema, Effect } from "effect";
 import { storeIdSchema, upcSchema } from "./shopping-schemas.js";
 import type { ShoppingListItem } from "./shopping.js";
 
-const nameSchema = z.string().trim().min(1).max(200);
-const idSchema = z.string().trim().min(1).max(200);
-const keySchema = z.string().trim().min(1).max(2048);
-const servingsSchema = z.number().int().min(1).max(50);
-const allocationSchema = z.number().finite().nonnegative();
-const choiceSchema = z.enum(["buy", "pantry", "exclude"]);
-const modalitySchema = z.enum(["PICKUP", "DELIVERY"]);
-const reasonSchema = z.string().trim().min(1).max(1000);
+const nameSchema = Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200));
+const idSchema = Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200));
+const keySchema = Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(2048));
 
-const productSchema = z.object({
+const servingsSchema = Schema.Finite.check(Schema.isInt())
+  .check(Schema.isGreaterThanOrEqualTo(1))
+  .check(Schema.isLessThanOrEqualTo(50));
+
+const allocationSchema = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const choiceSchema = Schema.Literals(["buy", "pantry", "exclude"]);
+const modalitySchema = Schema.Literals(["PICKUP", "DELIVERY"]);
+const reasonSchema = Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(1000));
+
+const productSchema = Schema.Struct({
   upc: upcSchema,
   productName: nameSchema,
-  packages: z.number().int().min(1).max(999),
-  price: z.number().finite().nonnegative().optional(),
+  packages: Schema.Finite.check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(1))
+    .check(Schema.isLessThanOrEqualTo(999)),
+  price: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 
-export const mealSchema = z.object({
+export const mealSchema = Schema.Struct({
   id: idSchema,
   name: nameSchema,
   baseServings: servingsSchema,
   servings: servingsSchema,
-  ingredients: z
-    .array(
-      z.object({
+  ingredients: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({
         name: nameSchema,
-        quantity: z.number().finite().positive().max(1_000_000),
-        unit: z.string().trim().min(1).max(80),
+        quantity: Schema.Finite.check(Schema.isGreaterThan(0)).check(
+          Schema.isLessThanOrEqualTo(1_000_000),
+        ),
+        unit: Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(80)),
       }),
-    )
-    .max(40),
+    ),
+  ).check(Schema.isMaxLength(40)),
 });
 
-export type Meal = z.infer<typeof mealSchema>;
+export type Meal = (typeof mealSchema)["Type"];
 
-const decisionFieldsSchema = z.object({
+const decisionFieldsSchema = Schema.Struct({
   key: keySchema,
-  requiredQuantity: z.number().finite().positive(),
+  requiredQuantity: Schema.Finite.check(Schema.isGreaterThan(0)),
   pantryQuantity: allocationSchema,
   choice: choiceSchema,
-  product: productSchema.optional(),
-  storeId: storeIdSchema.optional(),
-  reason: reasonSchema.optional(),
+  product: Schema.optional(productSchema),
+  storeId: Schema.optional(storeIdSchema),
+  reason: Schema.optional(reasonSchema),
 });
 
-type DecisionFields = z.infer<typeof decisionFieldsSchema>;
+type DecisionFields = (typeof decisionFieldsSchema)["Type"];
 
 /** Significant digits remove floating-point noise without decimal-place rounding. */
 function preciseQuantity(quantity: number): number {
@@ -77,81 +86,86 @@ const decisionIssues = {
     decision.reason ? undefined : "Excluding an ingredient requires an explicit reason.",
 };
 
-export const mealPlanDecisionSchema = decisionFieldsSchema.superRefine((decision, context) => {
-  if (preciseQuantity(decision.pantryQuantity) > preciseQuantity(decision.requiredQuantity)) {
-    context.addIssue({
-      code: "custom",
-      path: ["pantryQuantity"],
-      message: "Pantry allocation cannot exceed the required quantity.",
-    });
-  }
+export const mealPlanDecisionSchema = decisionFieldsSchema.check(
+  Schema.makeFilter((decision) => {
+    if (preciseQuantity(decision.pantryQuantity) > preciseQuantity(decision.requiredQuantity)) {
+      return {
+        path: ["pantryQuantity"],
+        issue: "Pantry allocation cannot exceed the required quantity.",
+      };
+    }
 
-  const issue = decisionIssues[decision.choice](decision);
+    return decisionIssues[decision.choice](decision);
+  }),
+);
 
-  if (issue) {
-    context.addIssue({ code: "custom", message: issue });
-  }
-});
+export type MealPlanDecision = (typeof mealPlanDecisionSchema)["Type"];
 
-export type MealPlanDecision = z.infer<typeof mealPlanDecisionSchema>;
-
-export const mealPlanDraftSchema = z.object({
+export const mealPlanDraftSchema = Schema.Struct({
   name: nameSchema,
   storeId: storeIdSchema,
   modality: modalitySchema,
-  meals: z
-    .array(mealSchema)
-    .min(1)
-    .max(7)
-    .refine((meals) => new Set(meals.map((meal) => meal.id)).size === meals.length, {
-      message: "Meal IDs must be unique within a plan.",
-    }),
-  decisions: z
-    .array(mealPlanDecisionSchema)
-    .max(7 * 40)
-    .refine(
-      (decisions) => new Set(decisions.map((decision) => decision.key)).size === decisions.length,
-      {
-        message: "An ingredient can have only one review decision.",
-      },
+  meals: Schema.mutable(Schema.Array(mealSchema))
+    .check(Schema.isMinLength(1))
+    .check(Schema.isMaxLength(7))
+    .check(
+      Schema.makeFilter(
+        (meals) =>
+          new Set(meals.map((meal) => meal.id)).size === meals.length ||
+          "Meal IDs must be unique within a plan.",
+      ),
+    ),
+  decisions: Schema.mutable(Schema.Array(mealPlanDecisionSchema))
+    .check(Schema.isMaxLength(7 * 40))
+    .check(
+      Schema.makeFilter(
+        (decisions) =>
+          new Set(decisions.map((decision) => decision.key)).size === decisions.length ||
+          "An ingredient can have only one review decision.",
+      ),
     )
-    .default([]),
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => []))),
 });
 
-export type MealPlanDraft = z.infer<typeof mealPlanDraftSchema>;
+export type MealPlanDraft = (typeof mealPlanDraftSchema)["Type"];
 
-export const mealPlanSchema = mealPlanDraftSchema.extend({
+export const mealPlanSchema = Schema.Struct({
+  ...mealPlanDraftSchema.fields,
   id: idSchema,
-  version: z.number().int().positive(),
-  status: z.enum(["draft", "prepared"]),
-  shoppingListId: idSchema.optional(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  version: Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThan(0)),
+  status: Schema.Literals(["draft", "prepared"]),
+  shoppingListId: Schema.optional(idSchema),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
 });
 
-export type MealPlan = z.infer<typeof mealPlanSchema>;
+export type MealPlan = (typeof mealPlanSchema)["Type"];
 
-export const mealPlanChangeSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("set_servings"), mealId: idSchema, servings: servingsSchema }),
-  z.strictObject({ type: z.literal("replace_meal"), meal: mealSchema }),
-  z.strictObject({ type: z.literal("add_meal"), meal: mealSchema }),
-  z.strictObject({ type: z.literal("remove_meal"), mealId: idSchema }),
-  z.strictObject({
-    type: z.literal("set_store"),
-    storeId: storeIdSchema,
-    modality: modalitySchema.optional(),
+export const mealPlanChangeSchema = Schema.Union([
+  strictStruct({
+    type: Schema.Literal("set_servings"),
+    mealId: idSchema,
+    servings: servingsSchema,
   }),
-  z.strictObject({
-    type: z.literal("review_ingredient"),
+  strictStruct({ type: Schema.Literal("replace_meal"), meal: mealSchema }),
+  strictStruct({ type: Schema.Literal("add_meal"), meal: mealSchema }),
+  strictStruct({ type: Schema.Literal("remove_meal"), mealId: idSchema }),
+  strictStruct({
+    type: Schema.Literal("set_store"),
+    storeId: storeIdSchema,
+    modality: Schema.optional(modalitySchema),
+  }),
+  strictStruct({
+    type: Schema.Literal("review_ingredient"),
     key: keySchema,
-    pantryQuantity: allocationSchema.default(0),
+    pantryQuantity: allocationSchema.pipe(Schema.withDecodingDefaultType(Effect.sync(() => 0))),
     choice: choiceSchema,
-    product: productSchema.optional(),
-    reason: reasonSchema.optional(),
+    product: Schema.optional(productSchema),
+    reason: Schema.optional(reasonSchema),
   }),
 ]);
 
-export type MealPlanChange = z.infer<typeof mealPlanChangeSchema>;
+export type MealPlanChange = (typeof mealPlanChangeSchema)["Type"];
 
 type ReviewIngredientChange = Extract<MealPlanChange, { type: "review_ingredient" }>;
 
@@ -174,14 +188,14 @@ export class MealPlanValidationError extends Error {
   }
 }
 
-function parseDomain<Output, Input>(schema: z.ZodType<Output, Input>, input: Input): Output {
-  const result = schema.safeParse(input);
+function parseDomain<Output, Input>(schema: Schema.Codec<Output, Input>, input: Input): Output {
+  const result = Schema.decodeUnknownResult(schema)(input);
 
-  if (!result.success) {
-    throw new MealPlanValidationError(result.error.issues.map((issue) => issue.message).join("; "));
+  if (!Result.isSuccess(result)) {
+    throw new MealPlanValidationError(result.failure.message);
   }
 
-  return result.data;
+  return result.success;
 }
 
 function addIngredient(
@@ -344,7 +358,7 @@ function changeDraft(draft: MealPlanDraft, change: MealPlanChange): MealPlanDraf
 
 export function applyMealPlanChange(
   draft: MealPlanDraft,
-  change: z.input<typeof mealPlanChangeSchema>,
+  change: (typeof mealPlanChangeSchema)["Encoded"],
 ): MealPlanDraft {
   const current = parseDomain(mealPlanDraftSchema, draft);
   const parsedChange = parseDomain(mealPlanChangeSchema, change);

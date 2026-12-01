@@ -1,4 +1,4 @@
-import { z } from "zod/v4";
+import { Effect, Option, Schema } from "effect";
 
 import type { App, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/client";
@@ -30,11 +30,13 @@ import {
 } from "./shared/status.js";
 import { parseToolResult } from "./shared/types.js";
 
-const partialToolInputSchema = z.object({
-  terms: z.array(z.string()).optional().catch(undefined),
+const partialToolInputSchema = Schema.Struct({
+  terms: Schema.optional(Schema.mutable(Schema.Array(Schema.String))).pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.none())),
+  ),
 });
 
-type PartialToolInput = z.output<typeof partialToolInputSchema>;
+type PartialToolInput = (typeof partialToolInputSchema)["Type"];
 
 export function ShoppingApp() {
   const [toolResult, setToolResult] = useState<CallToolResult | null>(null);
@@ -53,7 +55,7 @@ export function ShoppingApp() {
 
       createdApp.ontoolinputpartial = (params) => {
         setToolResult(null);
-        setPartialArgs(partialToolInputSchema.parse(params.arguments ?? {}));
+        setPartialArgs(Schema.decodeUnknownSync(partialToolInputSchema)(params.arguments ?? {}));
       };
 
       createdApp.ontoolinput = () => {

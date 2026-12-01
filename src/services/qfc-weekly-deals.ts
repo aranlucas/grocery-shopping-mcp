@@ -1,5 +1,5 @@
 import { normalizeKrogerPrice } from "./kroger/price.js";
-import * as z from "zod/v4";
+import { Effect, Result, Schema } from "effect";
 
 import type {
   Circular,
@@ -9,6 +9,7 @@ import type {
 } from "./weekly-deals/schema.js";
 
 import { AppErrorException } from "../errors.js";
+import { fetchWebResponse } from "../utils/fetch.js";
 import { safeJsonParse } from "../utils/json.js";
 import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
 import {
@@ -22,7 +23,10 @@ import {
   weeklyDealWarning,
 } from "./weekly-deals/schema.js";
 
-type JsonResponse<TSchema extends z.ZodType> = { data: z.output<TSchema>; response: Response };
+type JsonResponse<TSchema extends Schema.ConstraintDecoder<unknown>> = {
+  data: TSchema["Type"];
+  response: Response;
+};
 
 type CircularsParams = {
   divisionCode: string;
@@ -117,11 +121,11 @@ export interface QfcWeeklyDealsOptions {
   signal?: AbortSignal;
 }
 
-type DacsListingResponse = z.output<typeof dacsListingResponseSchema>;
+type DacsListingResponse = (typeof dacsListingResponseSchema)["Type"];
 
-type DacsPageResponse = z.output<typeof dacsPageResponseSchema>;
+type DacsPageResponse = (typeof dacsPageResponseSchema)["Type"];
 
-type DacsOfferDetails = z.output<typeof dacsOfferDetailsSchema>;
+type DacsOfferDetails = (typeof dacsOfferDetailsSchema)["Type"];
 
 interface ParsedDacsOffer {
   id: string;
@@ -154,9 +158,9 @@ function safeErrorMessage(cause: unknown): string {
 }
 
 function normalizedResult(
-  value: z.input<typeof normalizedWeeklyDealsResultSchema>,
+  value: (typeof normalizedWeeklyDealsResultSchema)["Encoded"],
 ): QfcDealsApiResponse {
-  return normalizedWeeklyDealsResultSchema.parse(value);
+  return Schema.decodeUnknownSync(normalizedWeeklyDealsResultSchema)(value);
 }
 
 function formatPrice(value: number | null | undefined, uom?: string | null): string {
@@ -169,7 +173,7 @@ function formatPrice(value: number | null | undefined, uom?: string | null): str
   return uom ? `${price}/${uom}` : price;
 }
 
-async function fetchJson<TSchema extends z.ZodType>(
+async function fetchJson<TSchema extends Schema.ConstraintDecoder<unknown>>(
   url: string,
   schema: TSchema,
   init?: RequestInit,
@@ -178,38 +182,40 @@ async function fetchJson<TSchema extends z.ZodType>(
 
   const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
 
-  const response = await fetch(url, { ...init, signal });
+  const response = await Effect.runPromise(fetchWebResponse(new Request(url, { ...init, signal })));
   const text = await response.text();
 
   const parsed = text
-    ? safeJsonParse(text).match(
-        (value) => value,
-        () => {
+    ? Result.match(safeJsonParse(text), {
+        onSuccess: (value) => value,
+        onFailure: () => {
           throw new Error(
             `Invalid JSON from ${url} (status ${response.status}): ${text.slice(0, 200)}`,
           );
         },
-      )
+      })
     : {};
 
   if (!response.ok) {
-    const errorDetails = z.object({ errors: z.unknown() }).safeParse(parsed);
+    const errorDetails = Schema.decodeUnknownResult(Schema.Struct({ errors: Schema.Unknown }))(
+      parsed,
+    );
 
     const errorText =
-      errorDetails.success && "errors" in errorDetails.data
-        ? JSON.stringify(errorDetails.data.errors)
+      Result.isSuccess(errorDetails) && "errors" in errorDetails.success
+        ? JSON.stringify(errorDetails.success.errors)
         : JSON.stringify(parsed).slice(0, 400);
 
     throw new Error(`HTTP ${response.status} for ${url}: ${errorText}`);
   }
 
-  const validated = schema.safeParse(parsed);
+  const validated = Schema.decodeUnknownResult(schema)(parsed);
 
-  if (!validated.success) {
-    throw new Error(`Invalid response from ${url}: ${validated.error.message}`);
+  if (!Result.isSuccess(validated)) {
+    throw new Error(`Invalid response from ${url}: ${validated.failure.message}`);
   }
 
-  return { data: validated.data, response };
+  return { data: validated.success, response };
 }
 
 async function fetchQfcWeeklyCirculars(params: CircularsParams): Promise<Circular[]> {
@@ -325,13 +331,13 @@ async function fetchDealsBySearchApi(params: SearchDealsParams): Promise<SearchD
       .then(() => params.searchProducts(term, params.locationId, PRODUCTS_PER_TERM))
       .then(
         (products) => {
-          const parsed = productSearchProductsSchema.safeParse(products);
+          const parsed = Schema.decodeUnknownResult(productSearchProductsSchema)(products);
 
-          if (!parsed.success) {
-            throw new Error(`Invalid product search response: ${parsed.error.message}`);
+          if (!Result.isSuccess(parsed)) {
+            throw new Error(`Invalid product search response: ${parsed.failure.message}`);
           }
 
-          return { ok: true as const, products: parsed.data };
+          return { ok: true as const, products: parsed.success };
         },
         (cause: unknown) => ({
           ok: false as const,
@@ -454,16 +460,16 @@ async function fetchPrintAdOfferDetails(params: PrintAdOfferParams): Promise<Dac
 }
 
 function parseDacsOfferFromMapConfig(mapConfig: string): ParsedDacsOffer | null {
-  const parsed = safeJsonParse(mapConfig).match(
-    (value) => dacsMapConfigSchema.safeParse(value),
-    () => null,
+  const parsed = Result.flatMap(
+    safeJsonParse(mapConfig),
+    Schema.decodeUnknownResult(dacsMapConfigSchema),
   );
 
-  if (!parsed || !parsed.success) {
+  if (!Result.isSuccess(parsed)) {
     return null;
   }
 
-  const { content } = parsed.data;
+  const { content } = parsed.success;
   const title = content.headline.trim();
 
   if (!title) {
@@ -665,8 +671,8 @@ async function augmentPrintDealsWithSearchApi(
   const augmentPromises = deals.map(async (deal) => {
     const rawProducts = await searchProducts(deal.title, locationId, 5).catch(() => []);
 
-    const parsedProducts = productSearchProductsSchema.safeParse(rawProducts);
-    const products = parsedProducts.success ? parsedProducts.data : [];
+    const parsedProducts = Schema.decodeUnknownResult(productSearchProductsSchema)(rawProducts);
+    const products = Result.isSuccess(parsedProducts) ? parsedProducts.success : [];
 
     const match =
       products.find((p) => normalizeKrogerPrice(p.items?.[0]?.price).regularPrice !== undefined) ??

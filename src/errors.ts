@@ -1,4 +1,4 @@
-import * as z from "zod/v4";
+import { Result, Schema, SchemaTransformation } from "effect";
 
 /** Narrowed cause type for error context — captures Error instances, strings, or structured data */
 // Error context intentionally retains opaque upstream objects and their identity; it is never trusted as domain data.
@@ -24,7 +24,7 @@ export interface NotFoundError {
   readonly message: string;
 }
 
-/** Input validation failed (beyond Zod schema validation) */
+/** Input validation failed (beyond Effect Schema validation) */
 export interface ValidationError {
   readonly type: "VALIDATION_ERROR";
   readonly message: string;
@@ -192,11 +192,43 @@ export function errorRecovery(
 const MAX_UPSTREAM_REASON_CHARS = 200;
 
 /** Provider reason fields: Kroger's `errors.reason`, then OAuth and generic shapes. */
-const upstreamReasonSchema = z.union([
-  z.object({ errors: z.object({ reason: z.string() }) }).transform((body) => body.errors.reason),
-  z.object({ error_description: z.string() }).transform((body) => body.error_description),
-  z.object({ reason: z.string() }).transform((body) => body.reason),
-  z.object({ message: z.string() }).transform((body) => body.message),
+const upstreamReasonSchema = Schema.Union([
+  Schema.Struct({ errors: Schema.Struct({ reason: Schema.String }) }).pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transform({
+        decode: (body) => body.errors.reason,
+        encode: (reason) => ({ errors: { reason } }),
+      }),
+    ),
+  ),
+  Schema.Struct({ error_description: Schema.String }).pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transform({
+        decode: (body) => body.error_description,
+        encode: (reason) => ({ error_description: reason }),
+      }),
+    ),
+  ),
+  Schema.Struct({ reason: Schema.String }).pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transform({
+        decode: (body) => body.reason,
+        encode: (reason) => ({ reason }),
+      }),
+    ),
+  ),
+  Schema.Struct({ message: Schema.String }).pipe(
+    Schema.decodeTo(
+      Schema.String,
+      SchemaTransformation.transform({
+        decode: (body) => body.message,
+        encode: (reason) => ({ message: reason }),
+      }),
+    ),
+  ),
 ]);
 
 /** The provider's human-readable reason; never the raw payload. */
@@ -205,8 +237,11 @@ function upstreamReason(detail: ErrorCause): string | undefined {
     return undefined;
   }
 
-  const parsed = upstreamReasonSchema.safeParse(detail);
-  const reason = parsed.success ? parsed.data.trim().slice(0, MAX_UPSTREAM_REASON_CHARS) : "";
+  const parsed = Schema.decodeUnknownResult(upstreamReasonSchema)(detail);
+
+  const reason = Result.isSuccess(parsed)
+    ? parsed.success.trim().slice(0, MAX_UPSTREAM_REASON_CHARS)
+    : "";
 
   return reason.length > 0 ? reason : undefined;
 }
