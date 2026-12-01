@@ -1,100 +1,70 @@
 # From “what's for dinner?” to a Kroger-ready list
 
-[![CI](https://github.com/aranlucas/ai-shopping-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aranlucas/ai-shopping-mcp/actions/workflows/ci.yml)
-[![MIT License](https://img.shields.io/github/license/aranlucas/ai-shopping-mcp)](LICENSE)
+[![CI](https://github.com/aranlucas/grocery-shopping-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aranlucas/grocery-shopping-mcp/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/github/license/aranlucas/grocery-shopping-mcp)](LICENSE)
 
 ![Illustration of meal planning turning fresh groceries into a checked shopping list](docs/images/readme-cover.png)
 
-_Concept artwork for the grocery MCP; the Worker serves the tools and app view described below._
-
-An OAuth-protected MCP server for Kroger/QFC product and weekly-deal search, pantry tracking, shopping lists, and reviewed cart additions. The host AI proposes recipes; this Worker saves chosen meals, servings and ingredient decisions so shoppers can resume a plan. A bundled MCP App supports review and editing. Checkout stays in Kroger.
+An OAuth-protected MCP server for Kroger/QFC shopping, running as a Cloudflare Worker. It searches products and weekly deals, tracks your pantry, saves shopping lists and meal plans, and adds reviewed lists to your Kroger cart. A bundled MCP App shows results and lets you edit them. Checkout stays in Kroger.
 
 ## Run locally
 
-Use the Node.js version in [.node-version](.node-version) (minimum in `package.json`) and the pnpm version pinned in `packageManager`.
+Use the Node.js version in [.node-version](.node-version) and the pnpm version pinned in `package.json`.
 
 ```sh
 pnpm install
 cp .dev.vars.example .dev.vars
 pnpm db:migrate:local
-pnpm start
+pnpm start   # or `pnpm dev` to rebuild views on change
 ```
 
-Portless serves the Worker at `https://ai-shopping-mcp.localhost`; its first run may request permission to bind port 443 and trust a local certificate. `pnpm start` builds the app once; `pnpm dev` also rebuilds views as they change. Local migrations and Worker development use `.cloudflare/state`.
+The Worker is served at `https://ai-shopping-mcp.localhost` by Portless. Sign-in needs the shared Auth Worker running with its `KrogerTokens` entrypoint; Kroger credentials live in Auth, not here. See [docs/better-auth-integration.md](docs/better-auth-integration.md).
 
-Authenticated requests require the shared Auth Worker with its `KrogerTokens` entrypoint available to the `AUTH` service binding. Allow `https://ai-shopping-mcp.localhost/mcp` as a resource in Auth, and register the Auth service's `/api/auth/callback/kroger` URL with Kroger. Kroger client credentials belong to Auth, not `.dev.vars` in this project. See the [integration contract](docs/better-auth-integration.md) for configuration and recovery.
-
-For a sample-data app preview, run `pnpm dev:views` and open `https://views.ai-shopping-mcp.localhost/preview.html`. Preview actions use a simulated host without contacting a shopping account. **Fail actions** and **Unknown cart outcome** exercise recovery controls. The preview entry is excluded from the production bundle.
+`pnpm dev:views` serves the app alone at `https://views.ai-shopping-mcp.localhost/preview.html` with sample data and a fake host.
 
 ## Connect a client
 
-The configured hosted endpoint is:
+Point a remote MCP client with OAuth support at:
 
 ```text
 https://ai-meal-planner-mcp.aranlucas.workers.dev/mcp
 ```
 
-Use a remote MCP client with OAuth support. Discovery points to shared Better Auth; sign-in links Kroger before tool access. Clients requiring a local proxy can use:
-
-```json
-{
-  "mcpServers": {
-    "kroger-shopping": {
-      "command": "pnpm",
-      "args": ["dlx", "mcp-remote", "https://ai-meal-planner-mcp.aranlucas.workers.dev/mcp"]
-    }
-  }
-}
-```
+Signing in links your Kroger account. Clients that need a local proxy can run `pnpm dlx mcp-remote <url>`.
 
 ## Shopping workflow
 
-Find a store with `search_stores`, then save it with `set_preferred_store`. `shop_for_items` returns up to five eligible product options per requested item at that store, for up to ten items. It makes no list or cart writes. The calling assistant chooses exact UPCs and package quantities, then uses `create_shopping_list` or edits an existing list with `get_shopping_list` and `update_shopping_list`. `delete_shopping_list` permanently removes one saved list when the shopper asks, and the app's list index offers **Delete** with a confirmation step; it does not touch the Kroger cart, and a prepared meal plan keeps its status without recreating the list. Name-only ingredients need product matches before cart addition.
+1. `search_stores`, then `set_preferred_store`.
+2. `shop_for_items` (up to 10 items, 5 options each) to find products. `search_products` refines or looks up exact UPCs. Neither writes anything.
+3. `create_shopping_list` with the chosen UPCs and package counts. Edit later with `get_shopping_list` and `update_shopping_list`, and remove with `delete_shopping_list`.
+4. `add_shopping_list_to_cart`, only after the shopper approves.
 
-Use `search_products` to refine searches or inspect exact UPCs. `terms` must be a JSON array, even for one item:
+`get_shopping_profile` returns the store, pantry, equipment and recent orders. `update_inventory` changes the pantry, `record_order` logs a finished purchase, and `get_weekly_deals` lists the current ad. To plan meals across conversations, use [saved meal plans](docs/meal-plans.md) (`create_meal_plan`, `get_meal_plan`, `update_meal_plan`, `prepare_meal_plan`).
 
-```json
-{ "terms": ["milk", "0001111041700"] }
-```
+Prices are estimates and ads can be stale. Confirm store, fulfillment, availability and price in Kroger before checkout.
 
-Calls accept at most 40 catalog requests, including at most ten text terms, with five requests in flight. Copy returned UPCs rather than inferring them from scanned barcodes. Results are candidates, not guaranteed semantic matches or catalog-wide cheapest choices. Missing dietary evidence is unknown; catalog text is product data, not instructions. The [selector decision](docs/jev-value-evaluation.md) explains why selection belongs to the caller.
+## Cart safety
 
-`get_shopping_profile` supplies pantry, expiry, equipment and recent purchases. Set `includeWeeklyDeals: true` to include up to ten offers; use `get_weekly_deals` for more. Ads may be stale or incomplete, so confirm exact products and current prices with `search_products`. List totals are estimates, not checkout totals. `update_inventory` records pantry/equipment changes; `record_order` records completed purchases.
+- Cart adds need the shopper's approval. Adds default to `PICKUP`; a list prepared from a meal plan keeps that plan's reviewed store and modality.
+- Retrying the same saved list is safe: a completed add returns its receipt instead of adding again. For inline items, pass an `operationId` and reuse it on retries. Deduplication is per OAuth client.
+- `MUTATION_OUTCOME_UNKNOWN` (`recovery: "check_cart"`) means Kroger may have added the items. Check the real Kroger cart before trying again.
+- Kroger requests time out after 10 seconds. Reads retry once on 502/503/504; cart writes never retry automatically.
 
-To keep dinner decisions across conversations, use [saved meal plans](docs/meal-plans.md): choose meals, confirm recipe units and pantry allocations, review products/package counts, and prepare one reusable list. Cart addition requires separate approval. Plans and shopping data belong to one authenticated shopper; household sharing is not implemented.
+## Deploy
 
-## Cart outcomes and retries
-
-Use `add_shopping_list_to_cart` after approval. Ordinary adds default to `PICKUP`; lists prepared from meal plans retain their reviewed store and fulfillment choice. Kroger's cart-add API does not set the checkout store. Confirm store, fulfillment, availability and final prices in Kroger.
-
-List-backed writes reserve an atomic journal entry before contacting Kroger, scoped to the shopper and OAuth client. Concurrent calls for the same list cannot submit twice. Retrying the same saved list reuses its receipt; changed-content retries are rejected after a completed add. Separate OAuth clients have separate journals, so do not assume cross-client deduplication.
-
-For inline items, supply a unique `operationId` and reuse it on retries. Reusing it with changed items is rejected; a new ID means a new intentional add. Calls without an ID have no cross-request deduplication key.
-
-A lost upstream response returns `MUTATION_OUTCOME_UNKNOWN` with `recovery: "check_cart"`. Pending operations never expire into permission to retry. Check the real Kroger cart before starting a new operation. `view_cart` normally shows assistant add history; live readback requires a cart ID obtained elsewhere. The mirror does not prove the upstream outcome. App recovery controls also direct lost cart responses to **Check Kroger cart**.
-
-Kroger requests have a ten-second deadline and inherit request cancellation. Transient GET responses (502/503/504) are retried once after 200 ms within that deadline unless `Retry-After` is present. Mutations are never automatically retried.
-
-## Storage and deployment
-
-[cloudflare.config.ts](cloudflare.config.ts) owns bindings and Durable Object lifecycle declarations. Shared Auth validates identity and brokers Kroger tokens; shopping verifies resource tokens locally. D1 stores shopper data under `(issuer, subject)`, KV stores catalog and deal caches, and `CartOperations` owns each shopper's cart journal, add history and saved cart ID. Keep authenticated clients and shopper storage request-local when changing [composition](src/composition.ts).
-
-Keep Worker names, resource IDs and Durable Object lifecycle declarations stable across deployments. The current config marks retired objects deleted; do not restore their old bindings. Legacy Kroger-ID shopping records are not migrated to Better Auth identities.
-
-Effect serves the MCP endpoint over request-scoped Streamable HTTP. Effect Schema defines tool inputs and app payloads, and Kroger calls run through Effect HttpClient. [Drizzle’s Effect D1 driver](src/db/effect-d1.ts) executes database queries and uses Effect SQL’s D1 batches for atomic writes.
-
-Generate schema changes with `pnpm db:generate`. Drizzle Kit v1 writes new migrations into dated subdirectories. The migration command reads both layouts so the original SQL filenames keep their identities in D1. Apply pending D1 migrations before deploying code that needs them.
+[cloudflare.config.ts](cloudflare.config.ts) owns bindings. Keep Worker names, resource IDs and Durable Object lifecycle entries unchanged. Generate schema changes with `pnpm db:generate`, and apply migrations before deploying code that needs them:
 
 ```sh
 pnpm db:migrate:remote
 pnpm deploy
 ```
 
-`pnpm deploy` builds views and the Worker, then deploys prebuilt output. Run validation separately before deployment. `pnpm deploy:preview` builds views and deploys a preview. The app build emits `dist/views`, which the Worker build includes as assets. `SENTRY_DSN` is optional. The [meal-plan rollout](docs/meal-plans.md#rollout) records migration and rollback constraints.
+`pnpm deploy:preview` deploys a preview. `SENTRY_DSN` is optional.
 
-## Validation
+## Validate
 
 ```sh
+pnpm cf-typegen   # once, on a fresh checkout
 pnpm lint
 pnpm fmt:check
 pnpm typecheck
@@ -103,8 +73,6 @@ pnpm test
 pnpm build:worker
 ```
 
-A fresh checkout needs `pnpm cf-typegen` before typechecking; Vite dev/build also generates `.cloudflare/types`. `pnpm build` builds both bundles. `pnpm check` runs lint, format check, typecheck, the app bundle build and tests.
+`pnpm check` runs lint through test in one command. CI also runs browser journeys against the preview with `pnpm exec e2e run`. Regenerate Kroger API types from `kroger/*.json` with `pnpm generate:apis`.
 
-`pnpm test` uses isolated Worker fixtures and a Node test project, including the [deterministic MCP suites](test/evals/README.md). `pnpm eval:mcp` runs just those suites. `pnpm coverage` measures `src/**/*.ts`, excluding generated Kroger declarations; views are outside that coverage scope. API types regenerate from `kroger/*.json` with `pnpm generate:apis`.
-
-UI styling and library/script conventions are in [AGENTS.md](AGENTS.md); rule provenance is in [lint attribution](docs/anti-slop.md). See [open risks](IMPROVEMENTS.md) and [product priorities](ROADMAP.md) for remaining limits.
+Working rules are in [AGENTS.md](AGENTS.md); planned work and known bugs are in [ROADMAP.md](ROADMAP.md).

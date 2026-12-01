@@ -48,12 +48,10 @@ The UPC/name above are illustrative; select a matching product from `search_prod
 
 ## Recovery and concurrency
 
-Edits compare the version read by the shopper with the database version. A stale edit fails visibly; reload the saved plan before making another decision. Preparation claims that version and inserts its shopping list inside one native D1 transaction. Concurrent preparations and lost-response retries return the same saved list. A list-insert failure rolls back the claim. A concurrent edit either wins and prevents preparation, or loses to the prepared plan; no partial list is retained.
+Edits compare the version read by the shopper with the database version. A stale edit fails visibly; reload the saved plan before making another decision. Preparation claims that version and inserts its shopping list in one D1 batch, which commits atomically. Concurrent preparations and lost-response retries return the same saved list. A list-insert failure rolls back the claim. A concurrent edit either wins and prevents preparation, or loses to the prepared plan; no partial list is retained.
 
 After an ambiguous create response, call `get_meal_plan` with no arguments and find the saved plan before creating another. Create is not idempotent. After an ambiguous update or prepare response, reload by plan ID. No plan operation calls Kroger or changes a cart. A later `add_shopping_list_to_cart` uses existing operation receipts and ambiguity handling; it rejects an explicit store/modality conflicting with the prepared list.
 
-## Rollout
+## Storage
 
-Migration `0001_harsh_marvel_apes.sql` adds `meal_plans` and an optional `shopping_lists.fulfillment_json` column; existing rows remain valid. Apply through the existing `pnpm db:migrate:local`, then the authorized production D1 migration process before deploying the new Worker. Roll back application code only after considering prepared lists: older versions do not enforce their stored fulfillment choice. Keep the additive schema and saved data rather than deleting plans during rollback.
-
-Run the [repository validation](../README.md#validation) before release. A live MCP-host browser and real Kroger shopping pilot remain release checks; [pilot criteria](../ROADMAP.md#pilot) distinguish fixture correctness from shopper value.
+Migration `0001_harsh_marvel_apes.sql` added `meal_plans` and an optional `shopping_lists.fulfillment_json` column. Before rolling application code back past this feature, note that older versions do not enforce a prepared list's stored fulfillment choice. Keep the schema and saved plans during a rollback.

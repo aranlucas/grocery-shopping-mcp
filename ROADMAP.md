@@ -1,21 +1,27 @@
-# Product priorities
+# Roadmap
 
-A Kroger/QFC shopper should be able to turn dinner decisions into a reviewed basket without repeated searching. These are proposed priorities, not delivery commitments or measured demand.
+## Now
 
-[Saved meal plans](docs/meal-plans.md) implement the first slice: resume meals and servings, confirm pantry allocations, review products/packages and prepare one list. Release requires the additive D1 migration, Worker/app deployment and live validation.
+- **Reuse last week's list:** copy a saved list into a new one, with items already in the pantry flagged for review.
+- **Check a list before the cart:** refresh a saved list's prices and stock at the store, and flag out-of-stock items before adding to cart.
 
-## Pilot
+## Next
 
-Pilot five voluntary shopping sessions. Record baseline and new time from meal request to reviewed list, unresolved ingredients, manual corrections and return use the following week. Target four of five completions without developer assistance; track uncertain cart outcomes separately from success. Fixture tests do not measure adoption, time savings or revenue.
+- **Swap to a cheaper option:** for any list item, suggest cheaper same-size products at the store and apply the ones you approve.
+- **Import from Pantry Pulse and Janella Cookbook:** build a list from the Pantry Pulse shopping queue or a saved recipe's ingredients.
+- **Delete my data:** one tool that erases all of your pantry, lists, plans, orders and cart history.
 
-Use minimal aggregate events and voluntary feedback; do not collect recipe content or credentials as telemetry. If shoppers do not return, revisit the problem before expanding.
+## Later
 
-## After the pilot
+- **Shop by aisle:** sort a saved list by aisle at your preferred store.
+- **Share with my household:** invite another person to see and edit the same lists and plans.
 
-| Priority                 | Shopper outcome                                         | Acceptance                                                                                                            |
-| ------------------------ | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Budget and substitutions | Compare an estimated basket with explainable swaps.     | Shopper approves individual substitutions; missing prices are explicit and estimates never appear as checkout totals. |
-| Weekly templates         | Reuse last week's list with quantity and pantry review. | Preserve exclusions, refresh availability and present one change summary.                                             |
-| Household coordination   | Explicitly invited members share one list.              | Concurrent edits work and removed members lose read/write access.                                                     |
+## Known bugs
 
-Keep checkout user-controlled. Expand beyond Kroger/QFC only after repeat use is demonstrated. Pantry Pulse owns physical inventory and Janella Cookbook owns saved recipes; use explicit import/export contracts rather than duplicating those products.
+- A failed print-ad fetch caches the weaker search-based deals as fresh until the ad week ends.
+- Weekly-deal warnings pass raw upstream error text (URLs, response bodies) to the model and the shared cache. Ad and catalog text outside `shop_for_items` is not marked as untrusted data.
+- `get_shopping_list` with no arguments, and the pantry and equipment reads, return every row with no limit.
+- Removing or replacing a meal leaves its ingredient decisions in the plan; if the ingredient returns with the same amount, it shows as already reviewed.
+- `update_inventory` reports "used or removed N pantry items" even when no names matched.
+- `update_shopping_list` accepts fractional package counts that the cart add then rejects.
+- No per-shopper rate limit: one shopper can use up the shared Kroger API quota.
