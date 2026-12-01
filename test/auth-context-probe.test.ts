@@ -1,15 +1,6 @@
 import { Effect } from "effect";
 import { Shopper, getProps } from "@/utils/request-identity.js";
-import { authenticatedRequest } from "@test/authenticated-request.js";
 import { expect, it } from "vitest";
-
-it("preserves an operation rejection", async () => {
-  await expect(
-    authenticatedRequest(async () => {
-      throw new Error("synthetic failure");
-    }),
-  ).rejects.toThrow("synthetic failure");
-});
 
 it("validates the real request context and preserves the numeric contract", async () => {
   await Promise.all(

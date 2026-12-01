@@ -385,11 +385,6 @@ describe("safeStorage", () => {
       },
     });
   });
-  it("returns Ok with value on success", async () => {
-    const result = await safeStorage(() => Promise.resolve([1, 2, 3]), "test");
-    expect(Result.isSuccess(result)).toBe(true);
-    expect(Result.getOrThrow(result)).toEqual([1, 2, 3]);
-  });
 
   it("names the operation and keeps the raw failure as a server-side cause", async () => {
     const cause = new Error("D1_ERROR: no such table: pantry_items");

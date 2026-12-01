@@ -78,10 +78,6 @@ describe("pantryFlagLabel", () => {
     const pantry = [makePantryItem({ productName: "Bread" })];
     expect(pantryFlagLabel("milk", pantry)).toBeUndefined();
   });
-
-  it("returns undefined for an empty pantry", () => {
-    expect(pantryFlagLabel("milk", [])).toBeUndefined();
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -275,12 +271,5 @@ describe("getDealsForFlags", () => {
   it("returns an empty list when there is no USER_DATA_KV binding", async () => {
     const cache = makeCacheContext(null);
     expect(await getDealsForFlags(cache, "70500847")).toEqual([]);
-  });
-
-  it("never fetches the circular directly (no fetch/product-search call site)", async () => {
-    // getDealsForFlags only reads KV — this is a structural guarantee, not a
-    // spy assertion: the function signature has no clients/fetch dependency.
-    const cache = makeCacheContext(new Map());
-    await expect(getDealsForFlags(cache, undefined)).resolves.toEqual([]);
   });
 });

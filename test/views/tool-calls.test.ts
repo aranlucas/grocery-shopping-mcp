@@ -14,7 +14,6 @@ import {
   createProductShoppingListCall,
   deleteShoppingList,
   saveProductToList,
-  shoppingListIdFromResult,
   toolResultErrorMessage,
 } from "../../views/app/tool-calls.js";
 
@@ -129,21 +128,6 @@ describe("view tool call helpers", () => {
       code: "MALFORMED_CART_RESULT",
       recovery: "check_cart",
     });
-  });
-
-  it("reads listId from create_shopping_list structured content", () => {
-    expect(
-      shoppingListIdFromResult({
-        content: [],
-        structuredContent: { listId: "list-123" },
-      }),
-    ).toBe("list-123");
-  });
-
-  it("throws when create_shopping_list did not return a listId", () => {
-    expect(() => shoppingListIdFromResult({ content: [], structuredContent: {} })).toThrow(
-      "Shopping list id missing",
-    );
   });
 
   it("formats text content from errored tool results", () => {

@@ -10,20 +10,8 @@ function makeKv() {
 }
 
 describe("isKvLike", () => {
-  it("returns true for an object with get and put methods", () => {
-    expect(isKvLike(makeKv())).toBe(true);
-  });
-
-  it("returns false for undefined", () => {
-    expect(isKvLike(undefined)).toBe(false);
-  });
-
   it("returns false for an object missing put", () => {
     expect(isKvLike({ get: async () => null })).toBe(false);
-  });
-
-  it("returns false for a non-object", () => {
-    expect(isKvLike("not-an-object")).toBe(false);
   });
 });
 

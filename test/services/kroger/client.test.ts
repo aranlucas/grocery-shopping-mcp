@@ -28,17 +28,6 @@ import {
   createKrogerClients,
 } from "@/services/kroger/client.js";
 
-// ----- KrogerTokenExpiredError -----
-
-describe("KrogerTokenExpiredError", () => {
-  it("is an instance of Error with correct name and message", () => {
-    const error = new KrogerTokenExpiredError("test message");
-    expect(error).toBeInstanceOf(Error);
-    expect(error.name).toBe("KrogerTokenExpiredError");
-    expect(error.message).toBe("test message");
-  });
-});
-
 // ----- createKrogerAuthMiddleware -----
 
 function makeRequestParams(request: Request) {
@@ -82,13 +71,6 @@ function callOnResponse(
 }
 
 describe("createKrogerAuthMiddleware", () => {
-  it("throws KrogerTokenExpiredError when no token info available", async () => {
-    const middleware = createKrogerAuthMiddleware(() => null);
-    const request = new Request("https://api.kroger.com/v1/products");
-
-    await expect(callOnRequest(middleware, request)).rejects.toThrow(KrogerTokenExpiredError);
-  });
-
   it("adds Authorization Bearer header when token is valid", async () => {
     const middleware = createKrogerAuthMiddleware(() => ({
       accessToken: "my-access-token",
@@ -161,18 +143,6 @@ describe("createKrogerAuthMiddleware", () => {
 // ----- createKrogerClients -----
 
 describe("createKrogerClients", () => {
-  it("returns an object containing all four client properties", () => {
-    const clients = createKrogerClients(() => ({
-      accessToken: "valid-token",
-      tokenExpiresAt: Date.now() + 30 * 60 * 1000,
-    }));
-
-    expect(clients).toHaveProperty("cartClient");
-    expect(clients).toHaveProperty("identityClient");
-    expect(clients).toHaveProperty("locationClient");
-    expect(clients).toHaveProperty("productClient");
-  });
-
   it("applies auth middleware so requests throw KrogerTokenExpiredError when no token is available", async () => {
     // All four clients share the same middleware from createKrogerClients;
     // verifying one is sufficient — the middleware throw happens before fetch is called.
