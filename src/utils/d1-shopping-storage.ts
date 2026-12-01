@@ -351,20 +351,6 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
             return toPantryItems(yield* writeThenRead(db, writes, pantryItems, pantryOwner));
           }),
         ),
-      updateQuantity: (productName, quantity) =>
-        runD1Query(
-          Effect.gen(function* () {
-            yield* db
-              .update(pantryItems)
-              .set({ quantity })
-              .where(
-                and(eq(pantryItems.userId, userId), eq(pantryItems.nameKey, nameKey(productName))),
-              )
-              .run();
-
-            return yield* getPantry();
-          }),
-        ),
       clear: () =>
         runD1Query(
           Effect.gen(function* () {

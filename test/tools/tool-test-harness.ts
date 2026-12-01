@@ -152,15 +152,6 @@ export function makeStorage(
 
         return pantryItems;
       },
-      updateQuantity: async (name, quantity) => {
-        const item = pantryItems.find((candidate) => candidate.productName === name);
-
-        if (item) {
-          item.quantity = quantity;
-        }
-
-        return pantryItems;
-      },
     },
     equipment: {
       add: async (items: EquipmentItem | EquipmentItem[]) => {
