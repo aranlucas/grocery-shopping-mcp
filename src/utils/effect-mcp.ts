@@ -39,8 +39,6 @@ type ResourceConfig = { description?: string; mimeType?: string };
 
 type ResourceRead = (uri: URL) => Effect.Effect<McpSchema.ReadResourceResult>;
 
-type Completion = (prefix: string) => Effect.Effect<string[]>;
-
 type PromptFields = Record<string, Schema.ConstraintDecoder<unknown>>;
 
 type PromptConfig<Fields extends PromptFields> = {
@@ -158,32 +156,6 @@ export class McpRegistration {
     );
 
     return { metadata, readCallback };
-  }
-
-  registerProductResource(
-    name: string,
-    metadata: ResourceConfig,
-    read: ResourceRead,
-    complete: Completion,
-  ) {
-    const upc = McpSchema.param("upc", Schema.String);
-
-    this.definitions.push(
-      McpServer.registerResource`shopping://product/${upc}`({
-        name,
-        ...metadata,
-        content: (uri) =>
-          read(new URL(uri)).pipe(
-            Effect.provideService(Shopper, this.shopper),
-            Effect.map((value) => McpSchema.ReadResourceResult.make(value)),
-          ),
-        completion: {
-          upc: (prefix) => complete(prefix).pipe(Effect.provideService(Shopper, this.shopper)),
-        },
-      }),
-    );
-
-    return { read, complete };
   }
 
   registerPrompt<const Fields extends PromptFields>(

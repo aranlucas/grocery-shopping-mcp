@@ -6,7 +6,6 @@ import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import { useState } from "react";
 
 import { AddToCartView } from "./app/views/add-to-cart.js";
-import { CartView } from "./app/views/cart.js";
 import { KitchenEquipmentView } from "./app/views/kitchen-equipment.js";
 import { LocationDetailView } from "./app/views/location-detail.js";
 import { LocationResultsView } from "./app/views/location-results.js";
@@ -144,8 +143,6 @@ function getPartialLoadingMessage(viewKey: string | null, args: PartialToolInput
       return "Loading shopping list…";
     case "update_shopping_list":
       return "Updating shopping list…";
-    case "view_cart":
-      return "Loading cart…";
     case "shop_for_items":
       return "Shopping for items…";
     case "update_inventory":
@@ -186,7 +183,6 @@ function ShoppingAppInner({ app, toolResult, partialArgs, hostContext }: Shoppin
         case "create_shopping_list":
         case "get_shopping_list":
         case "update_shopping_list":
-        case "view_cart":
         case "shop_for_items":
         case "update_inventory":
         case "record_order":
@@ -260,8 +256,6 @@ function ShoppingAppInner({ app, toolResult, partialArgs, hostContext }: Shoppin
       );
     case "add_shopping_list_to_cart":
       return <AddToCartView data={data} />;
-    case "view_cart":
-      return <CartView data={data} app={app} />;
     case "pantry":
       return <PantryView data={data} setData={setData} app={app} canCallTools={canCallTools} />;
     case "kitchen_equipment":

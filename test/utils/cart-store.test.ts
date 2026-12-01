@@ -24,19 +24,4 @@ describe("createCartStore", () => {
       status: "started",
     });
   });
-
-  it("shares add history and the saved cart ID across the user's clients", async () => {
-    const journal = cartOperationStore();
-    const first = createCartStore(journal, "client1");
-    const second = createCartStore(journal, "client2");
-
-    await first.cartMirror.append(
-      [{ upc: "0001111042578", quantity: 1, modality: "PICKUP" }],
-      new Date().toISOString(),
-    );
-    await first.cartId.set("cart-a");
-
-    expect((await second.cartMirror.getAll()).map((entry) => entry.upc)).toEqual(["0001111042578"]);
-    expect(await second.cartId.get()).toBe("cart-a");
-  });
 });

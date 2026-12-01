@@ -461,9 +461,6 @@ describe("Better Auth resource server", () => {
       ui: { resourceUri: APP_VIEW_URI },
       "ui/resourceUri": APP_VIEW_URI,
     });
-    expect((await client.listResourceTemplates()).resourceTemplates).toContainEqual(
-      expect.objectContaining({ uriTemplate: "shopping://product/{upc}" }),
-    );
     const prompt = await client.getPrompt({ name: "shop_recipe_ingredients", arguments: {} });
     const message = prompt.messages[0]?.content;
     expect(message?.type).toBe("text");

@@ -18,7 +18,6 @@ import { registerMealPlanTools } from "./tools/meal-plan.js";
 import { createD1MealPlanStore } from "./utils/d1-meal-plan-storage.js";
 import { registerOrderTools } from "./tools/orders.js";
 import { registerProductTools } from "./tools/product.js";
-import { registerResources } from "./tools/resources.js";
 import { registerShopTools } from "./tools/shop.js";
 import { registerShoppingListTools } from "./tools/shopping-list.js";
 import { registerWeeklyDealsTools } from "./tools/weekly-deals.js";
@@ -90,13 +89,6 @@ export function buildServer(
     registerOrderTools(server, { orderHistory, preferredLocation });
     registerProductTools(server, {
       productService,
-      preferredLocation,
-    });
-    registerResources(server, {
-      productService,
-      equipment,
-      orderHistory,
-      pantry,
       preferredLocation,
     });
     registerShopTools(server, {

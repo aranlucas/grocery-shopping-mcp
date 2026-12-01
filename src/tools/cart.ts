@@ -1,5 +1,4 @@
 import { CoercedNumber } from "../utils/schema.js";
-import type { AppResultPayloads } from "../app-results.js";
 import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
 import { Schema, Effect, Result } from "effect";
@@ -8,10 +7,10 @@ import type { AppError } from "../errors.js";
 import type { components } from "../services/kroger/cart.js";
 
 import { appResult } from "../app-results.js";
-import { CART_HISTORY_WINDOW, cartItemsFingerprint } from "../cart-operations.js";
+import { cartItemsFingerprint } from "../cart-operations.js";
 import type { KrogerClients } from "../services/kroger/client.js";
 import type { PreferredLocationStore, ShoppingListStore } from "../utils/shopping-store.js";
-import type { CartHistoryItem } from "../cart-operations.js";
+import type { CartReceiptItem } from "../cart-operations.js";
 import type { CartStore } from "../utils/cart-store.js";
 
 import { mutationOutcomeUnknown, validationError } from "../errors.js";
@@ -22,14 +21,15 @@ import { toMcpError } from "../utils/mcp-result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { modalityEnum } from "./schemas.js";
 import { storeIdSchema, upcSchema } from "../domain/shopping-schemas.js";
-import { textResult } from "./types.js";
 
 type CartQuantity = { quantity: number };
+
+type CartItemSummary = CartReceiptItem & { productName?: string };
 
 type CartResultPayload = {
   listId?: string;
   name: string;
-  items: CartHistoryItem[];
+  items: CartItemSummary[];
   needsUpc: Array<{ productName: string; quantity: number }>;
   outcome: CartOutcome;
   requestedCount: number;
@@ -46,8 +46,6 @@ type CartLineItem = { upc: string; quantity: number };
 type CartItem = components["schemas"]["cart.cartItemModel"];
 
 type CartItemRequest = components["schemas"]["cart.cartItemRequestModel"];
-
-type LiveCart = components["schemas"]["carts.cartModel"];
 
 type CartAddStatus = "added" | "already_added" | "needs_match";
 
@@ -122,10 +120,10 @@ export const addShoppingListToCartInputSchema = Schema.Struct({
   ),
 );
 
-function toCartHistoryItems(
+function toCartItemSummarys(
   lineItems: LineItem[],
   modality: "PICKUP" | "DELIVERY",
-): CartHistoryItem[] {
+): CartItemSummary[] {
   return lineItems.map((item) => ({
     upc: item.upc,
     quantity: item.quantity,
@@ -143,12 +141,8 @@ function cartResultPayload(payload: CartResultPayload) {
 
 /**
  * PUTs the given line items to the Kroger cart. Shared by every cart-write
- * path (listId and inline items) so the
- * PUT → mirror-append logic lives in one place. On success, also appends to
- * the per-user cart mirror
- * (`carts.cartMirror`) that `view_cart` reads — best-effort, a mirror
- * write failure does not fail the tool call. Every caller claims the same
- * journal operation, so duplicate protection does not depend on the path.
+ * path (listId and inline items). Every caller claims the same journal
+ * operation, so duplicate protection does not depend on the path.
  */
 export async function addLineItemsToCart(
   carts: CartStore,
@@ -285,18 +279,6 @@ export async function addLineItemsToCart(
     );
   }
 
-  const mirrorItems = toCartHistoryItems(lineItems, modality);
-  await safeStorage(
-    () => carts.cartMirror.append(mirrorItems, new Date().toISOString()),
-    "append cart mirror",
-  ).then(
-    Result.mapError((e) => {
-      console.warn("Cart mirror append failed (non-fatal):", e.message);
-
-      return e;
-    }),
-  );
-
   return Result.succeed("added");
 }
 
@@ -338,7 +320,7 @@ async function handleInlineItemsCart(
       ...cartResultPayload({
         listId: undefined,
         name: "Inline items",
-        items: toCartHistoryItems(items, modality),
+        items: toCartItemSummarys(items, modality),
         needsUpc: [],
         outcome: "already_added",
         requestedCount: items.length,
@@ -474,7 +456,7 @@ async function handleListIdCart(
     return toMcpError(addResult.failure);
   }
 
-  const snapshot = toCartHistoryItems(lineItems, modality);
+  const snapshot = toCartItemSummarys(lineItems, modality);
   const alreadyAdded = addResult.success === "already_added";
 
   const resultParts: string[] = [
@@ -504,106 +486,6 @@ async function handleListIdCart(
       actionDetail: alreadyAdded
         ? `Already added ${cartQuantitySummary(lineItems)} from list "${list.name}" for ${modality}`
         : `Added ${cartQuantitySummary(lineItems)} from list "${list.name}" to cart for ${modality}`,
-    }),
-  };
-}
-
-const viewCartInputSchema = Schema.Struct({
-  cartId: Schema.optional(Schema.Trim.check(Schema.isMinLength(1))).pipe(
-    Schema.annotateEncoded({
-      description:
-        "Optional live Kroger cart ID supplied by the user; remembered for later reads. Cart-add tools do not return one.",
-    }),
-  ),
-});
-
-function formatLiveCart(cart: LiveCart, cartId: string): string {
-  const items = cart.items ?? [];
-
-  const lines = items.map(
-    (item) =>
-      `- ${String(item.description ?? item.upc)} x${item.quantity ?? 1} | upc=${String(item.upc)} | ${item.modality}`,
-  );
-
-  return [
-    `Live Kroger cart (cartId=${cartId}): ${items.length} item(s)`,
-    lines.join("\n"),
-    "Add more items with shop_for_items or add_shopping_list_to_cart.",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-/**
- * Mirror fallback for view_cart: shows what this assistant added to the cart.
- * `note` (when set) explains why the live cart is not being shown.
- */
-async function mirrorFallbackResult(carts: CartStore, note?: string) {
-  const mirrorResult = await safeStorage(() => carts.cartMirror.getAll(), "fetch cart mirror");
-
-  if (Result.isFailure(mirrorResult)) {
-    return toMcpError(mirrorResult.failure);
-  }
-
-  const parts = [
-    note,
-    `Assistant history covers up to ${CART_HISTORY_WINDOW.maxItems} entries from the past ${CART_HISTORY_WINDOW.days} days.`,
-  ].filter(Boolean);
-
-  if (mirrorResult.success.length === 0) {
-    parts.push(
-      "No recent assistant additions. Use shop_for_items to find product options, then pass chosen UPCs to add_shopping_list_to_cart.",
-    );
-  } else {
-    const lines = mirrorResult.success.map(
-      (item) =>
-        `- ${item.productName ?? item.upc} x${item.quantity} | upc=${item.upc} | ${item.modality}`,
-    );
-
-    parts.push(
-      `Items added to your Kroger cart through this assistant (in-store/app changes are not shown):\n\n${lines.join("\n")}`,
-    );
-  }
-
-  const payload: AppResultPayloads["view_cart"] = {
-    source: "assistant",
-    historyWindow: CART_HISTORY_WINDOW,
-    items: mirrorResult.success.map((item) => ({
-      upc: item.upc,
-      productName: item.productName,
-      quantity: item.quantity,
-      modality: item.modality,
-    })),
-  };
-
-  if (note) {
-    payload.note = note;
-  }
-
-  return {
-    ...textResult(parts.join("\n\n")),
-    ...appResult("view_cart", payload),
-  };
-}
-
-function liveCartResult(cart: LiveCart, cartId: string) {
-  return {
-    ...textResult(formatLiveCart(cart, cartId)),
-    ...appResult("view_cart", {
-      source: "live",
-      cartId,
-      items: (cart.items ?? []).flatMap((item) =>
-        item.upc
-          ? [
-              {
-                upc: item.upc,
-                productName: item.description,
-                quantity: item.quantity ?? 1,
-                modality: item.modality,
-              },
-            ]
-          : [],
-      ),
     }),
   };
 }
@@ -665,89 +547,6 @@ export function registerCartTools(
             "Provide either listId (from create_shopping_list) or items (inline upc/quantity pairs).",
           ),
         );
-      }),
-  );
-
-  registerEffectAppTool(
-    server,
-    "view_cart",
-    {
-      title: "View Cart",
-      description:
-        "Show cart quantities and fulfillment. A successful live lookup saves the supplied cartId for future reads. Without a saved or supplied ID, show assistant add history. Prices and totals are unavailable.",
-      _meta: { ui: { resourceUri: APP_VIEW_URI } },
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
-      inputSchema: viewCartInputSchema,
-    },
-    ({ cartId }) =>
-      Effect.gen(function* () {
-        yield* getProps;
-        let resolvedId = cartId;
-
-        if (!resolvedId) {
-          const storedIdResult = yield* Effect.promise(() =>
-            safeStorage(() => carts.cartId.get(), "read stored cart id"),
-          );
-
-          if (Result.isFailure(storedIdResult)) {
-            return yield* Effect.fail(storedIdResult.failure);
-          }
-
-          resolvedId = storedIdResult.success ?? undefined;
-        }
-
-        if (!resolvedId) {
-          return yield* Effect.promise(() =>
-            mirrorFallbackResult(
-              carts,
-              "Showing assistant add history, without prices or totals. Kroger app changes are not shown. A live read requires a user-supplied cartId; cart-add tools do not return one.",
-            ),
-          );
-        }
-
-        const liveCartId = resolvedId;
-
-        const liveResult = yield* Effect.promise(() =>
-          fromApiResponse(
-            () =>
-              cartClient.GET("/v1/carts/{id}", {
-                params: { path: { id: liveCartId } },
-              }),
-            "read live cart",
-          ),
-        );
-
-        if (Result.isFailure(liveResult)) {
-          if (liveResult.failure.type === "AUTH_ERROR") {
-            return yield* Effect.fail(liveResult.failure);
-          }
-
-          return yield* Effect.promise(() =>
-            mirrorFallbackResult(
-              carts,
-              `Live cart read failed${cartId ? ` for cartId=${cartId}` : ""} (${liveResult.failure.message}). Showing items added through this assistant instead.`,
-            ),
-          );
-        }
-
-        if (cartId) {
-          yield* Effect.promise(() =>
-            safeStorage(() => carts.cartId.set(cartId), "store cart id").then(
-              Result.mapError((error) => {
-                console.warn("Cart id store failed (non-fatal):", error.message);
-
-                return error;
-              }),
-            ),
-          );
-        }
-
-        return liveCartResult(liveResult.success.data ?? {}, resolvedId);
       }),
   );
 }

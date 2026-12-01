@@ -89,7 +89,6 @@ describe("MCP agent contract", () => {
       "update_inventory",
       "update_meal_plan",
       "update_shopping_list",
-      "view_cart",
     ]);
 
     // Folded into the tools above; one home per question.
@@ -101,6 +100,7 @@ describe("MCP agent contract", () => {
       "get_product",
       "get_store",
       "remove_from_inventory",
+      "view_cart",
     ]) {
       expect(toolNames).not.toContain(removed);
     }
@@ -168,8 +168,6 @@ describe("MCP agent contract", () => {
       expect(toolByName(tools, name).config.annotations?.readOnlyHint, name).toBe(true);
     }
 
-    expect(toolByName(tools, "view_cart").config.annotations?.readOnlyHint).toBe(false);
-
     for (const name of ["delete_shopping_list", "update_inventory", "update_shopping_list"]) {
       expect(
         toolByName(tools, name).config.annotations?.destructiveHint,
@@ -207,7 +205,6 @@ describe("MCP agent contract", () => {
       "shop_for_items",
       "update_inventory",
       "update_shopping_list",
-      "view_cart",
     ];
 
     for (const name of appBackedTools) {

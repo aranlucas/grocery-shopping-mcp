@@ -99,13 +99,6 @@ const shoppingListSummarySchema = Schema.Struct({
   updatedAt: Schema.String,
 });
 
-const cartViewItemSchema = Schema.Struct({
-  upc: Schema.String,
-  productName: Schema.optional(Schema.String),
-  quantity: Schema.Finite,
-  modality: Schema.optional(Schema.String),
-});
-
 const orderItemSchema = Schema.Struct({
   upc: Schema.optional(Schema.String),
   productName: Schema.String,
@@ -233,13 +226,6 @@ export const appPayloadSchemas = {
   }),
   shopping_lists: Schema.Struct({ lists: Schema.mutable(Schema.Array(shoppingListSummarySchema)) }),
   add_shopping_list_to_cart: cartResultSchema,
-  view_cart: Schema.Struct({
-    source: Schema.Literals(["live", "assistant"]),
-    historyWindow: Schema.optional(Schema.Struct({ maxItems: Schema.Finite, days: Schema.Finite })),
-    cartId: Schema.optional(Schema.String),
-    items: Schema.mutable(Schema.Array(cartViewItemSchema)),
-    note: Schema.mutableKey(Schema.optional(Schema.String)),
-  }),
   record_order: Schema.Struct({
     orderId: Schema.String,
     items: Schema.mutable(Schema.Array(orderItemSchema)),
@@ -264,8 +250,6 @@ export type KitchenEquipmentItemData = (typeof equipmentItemSchema)["Type"];
 export type ShoppingListItemData = (typeof shoppingListItemSchema)["Type"];
 
 export type ShoppingListSummaryData = (typeof shoppingListSummarySchema)["Type"];
-
-export type CartViewItemData = (typeof cartViewItemSchema)["Type"];
 
 export type AppResultPayloads = {
   [View in keyof typeof appPayloadSchemas]: (typeof appPayloadSchemas)[View]["Type"];
@@ -304,8 +288,6 @@ export type AddShoppingListToCartContent = Extract<AppData, { view: "add_shoppin
 export type OrderHistoryContent = Extract<AppData, { view: "record_order" }>;
 
 export type ShoppingListsContent = Extract<AppData, { view: "shopping_lists" }>;
-
-export type CartViewContent = Extract<AppData, { view: "view_cart" }>;
 
 function isAppViewName(value: unknown): value is AppViewName {
   return Predicate.isString(value) && Object.hasOwn(appPayloadSchemas, value);
