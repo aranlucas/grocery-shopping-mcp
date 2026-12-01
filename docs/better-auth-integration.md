@@ -52,6 +52,6 @@ An exchanged token needs the same verified user, exact resource audience and `mc
 
 Copy `.dev.vars.example` to `.dev.vars`. Run Auth with `KrogerTokens` available to the service binding, allow the local shopping resource `https://ai-shopping-mcp.localhost/mcp`, and register the callback URL on the Auth service with Kroger. The Kroger application needs `profile.compact`, `cart.basic:write` and `product.compact`. Kroger credentials belong to Auth.
 
-`MCP_ALLOWED_ORIGINS` is a JSON array of exact HTTPS browser origins. The resource's own origin and requests without an Origin header are allowed. Unapproved origins receive 403, including preflight; Host validation uses the resource hostname. Legacy MCP initialization is rejected.
+`MCP_ALLOWED_ORIGINS` is a JSON array of exact HTTPS browser origins. The resource's own origin and requests without an Origin header are allowed. Unapproved origins receive 403, including preflight; Host validation uses the resource hostname. Only MCP protocol version `2026-07-28` is accepted.
 
-Before release, run the [repository validation](../README.md#validation). In an authorized live check, verify login when unlinked, successful shopping, and a 401 plus a linking step after Kroger unlinking. Fixture tests do not establish deployed Auth compatibility or successful real token exchange.
+Before release, run the [repository validation](../README.md#validate). In an authorized live check, verify login when unlinked, successful shopping, and a 401 plus a linking step after Kroger unlinking. Fixture tests do not establish deployed Auth compatibility or successful real token exchange.
