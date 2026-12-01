@@ -6,13 +6,11 @@ import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } f
 import {
   type AppData,
   appResult,
-  type CartViewContent,
   type ProductSearchResultsContent,
   type ShoppingListContent,
   type ShoppingListsContent,
   type WeeklyDealsContent,
 } from "../src/app-results.js";
-import { CartView } from "./app/views/cart.js";
 import { ProductSearchView } from "./app/views/product-search.js";
 import { ShoppingListView } from "./app/views/shopping-list.js";
 import { ShoppingListsView } from "./app/views/shopping-lists.js";
@@ -176,31 +174,6 @@ const LISTS: ShoppingListsContent = {
       name: "Saturday brunch",
       itemCount: 3,
       updatedAt: "2026-09-18T09:00:00.000Z",
-    },
-  ],
-};
-
-const CART: CartViewContent = {
-  view: "view_cart",
-  source: "assistant",
-  items: [
-    {
-      upc: "0001111000001",
-      productName: "Fresh organic strawberries",
-      quantity: 2,
-      modality: "PICKUP",
-    },
-    {
-      upc: "0001111000005",
-      productName: "Boneless skinless chicken breasts, family pack",
-      quantity: 1,
-      modality: "PICKUP",
-    },
-    {
-      upc: "0001111000001",
-      productName: "Fresh organic strawberries",
-      quantity: 1,
-      modality: "PICKUP",
     },
   ],
 };
@@ -465,7 +438,6 @@ export function Preview() {
               <option value="products">Products</option>
               <option value="list">Shopping list</option>
               <option value="lists">All lists</option>
-              <option value="cart">Cart</option>
               <option value="empty">Empty deals</option>
               <option value="failed">Failed search</option>
               <option value="loading">Loading</option>
@@ -509,7 +481,6 @@ export function Preview() {
         {(view === "list" || view === "lists") && listData?.view === "shopping_lists" && (
           <ShoppingListsView data={listData} setData={setListData} app={app} canCallTools />
         )}
-        {view === "cart" && <CartView data={CART} app={app} />}
         {view === "loading" && <ProductSearchSkeleton />}
         {view === "error" && (
           <ErrorDisplay message="Your session expired. Reconnect your account and ask your assistant to try again." />

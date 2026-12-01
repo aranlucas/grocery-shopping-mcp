@@ -22,7 +22,6 @@ import type {
   ShoppingListStore,
   ShoppingStore,
 } from "@/utils/shopping-store.js";
-import type { CartHistoryItem } from "@/cart-operations.js";
 import type { CartStore } from "@/utils/cart-store.js";
 import type {
   EquipmentItem,
@@ -265,15 +264,6 @@ export function makeStorage(
       },
     },
     operations: cartOperationStore(),
-    cartMirror: {
-      getAll: async () => [],
-      append: async (items: CartHistoryItem[], addedAt: string) =>
-        items.map((item) => ({ ...item, addedAt })),
-    },
-    cartId: {
-      get: async () => null,
-      set: async () => {},
-    },
     preferredLocation: {
       set: async (location: PreferredLocation) => {
         preferredLocations.push(location);

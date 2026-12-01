@@ -160,21 +160,6 @@ describe("golden path (scripted agent, text-only)", () => {
     expect(contentText(retry)).toContain("already added");
   });
 
-  it("view_cart shows items added through this assistant, with name and upc", async () => {
-    await call("set_preferred_store", { storeId: "70500847" });
-    const created = await chooseAndCreate([{ name: "eggs" }]);
-    const [listId] = extractListIds(contentText(created));
-    await call("add_shopping_list_to_cart", { listId });
-
-    const viewed = await call("view_cart", {});
-    const text = contentText(viewed);
-    const upcs = extractUpcs(text);
-
-    expect(upcs.length).toBeGreaterThan(0);
-    expect(upcsForTerm("eggs")).toContain(upcs[0]);
-    expect(text).toContain("in-store/app changes are not shown");
-  });
-
   it("no-results terms are reported per term without failing the whole search", async () => {
     await call("set_preferred_store", { storeId: "70500847" });
 
