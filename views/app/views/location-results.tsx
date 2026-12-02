@@ -75,7 +75,7 @@ function LocationCard({ location, canCallTools, app, onViewDetails }: LocationCa
   }, [app, mapsUrl]);
 
   return (
-    <div className="rounded-lg border border-border bg-card p-3 transition-all duration-150 hover:border-primary/20 hover:shadow-sm">
+    <div className="rounded-lg border border-border bg-card p-3 transition duration-150 hover:border-primary/20 hover:shadow-sm">
       <div className="mbe-2 flex items-start gap-2">
         <div className="flex size-7 shrink-0 items-center justify-center rounded bg-gray-100 text-gray-500">
           <svg
@@ -202,7 +202,26 @@ function LocationCard({ location, canCallTools, app, onViewDetails }: LocationCa
   );
 }
 
-export function LocationResultsView({
+export function LocationResultsView(props: LocationResultsViewProps) {
+  if (props.data.stores.length === 0) {
+    return (
+      <div className="mx-auto max-w-4xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
+        <h1 className="mbe-1 text-sm font-semibold tracking-tight text-gray-900">
+          Store Locations
+        </h1>
+        <EmptyState
+          icon={EMPTY_LOCATIONS_ICON}
+          message="No locations found"
+          description="Try a different zip code or chain name."
+        />
+      </div>
+    );
+  }
+
+  return <StoreLocations {...props} />;
+}
+
+function StoreLocations({
   data,
   setData,
   app,
@@ -231,34 +250,18 @@ export function LocationResultsView({
     [app, setData],
   );
 
-  const headerBadge = useMemo(
-    () => <span className="font-mono text-xs text-gray-400">{stores.length} found</span>,
-    [stores.length],
-  );
-
   const headerTrailing = useMemo(
     () => <DisplayModeToggle app={app} hostContext={hostContext} />,
     [app, hostContext],
   );
 
-  if (stores.length === 0) {
-    return (
-      <div className="mx-auto max-w-4xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
-        <h1 className="mbe-1 text-sm font-semibold tracking-tight text-gray-900">
-          Store Locations
-        </h1>
-        <EmptyState
-          icon={EMPTY_LOCATIONS_ICON}
-          message="No locations found"
-          description="Try a different zip code or chain name."
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="mx-auto max-w-4xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
-      <SectionHeader title="Store Locations" badge={headerBadge} trailing={headerTrailing} />
+      <SectionHeader
+        title="Store Locations"
+        countLabel={`${stores.length} found`}
+        trailing={headerTrailing}
+      />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {stores.map((loc) => (
           <LocationCard

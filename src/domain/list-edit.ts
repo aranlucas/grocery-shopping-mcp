@@ -27,14 +27,23 @@ export function newListItems(items: ShoppingListItem[]): StoredShoppingListItem[
 export function applyListEdit(list: ShoppingList, edit: ListEdit) {
   const removed = new Set<string>();
 
+  const ids = new Set(list.items.map((item) => item.id));
+  const firstIdByName = new Map<string, string>();
+
+  for (const item of list.items) {
+    const name = item.productName.toLowerCase();
+
+    if (!firstIdByName.has(name)) {
+      firstIdByName.set(name, item.id);
+    }
+  }
+
   for (const ref of edit.remove ?? []) {
     const key = ref.trim().toLowerCase();
 
-    const item =
-      list.items.find((row) => row.id === ref) ??
-      list.items.find((row) => row.productName.toLowerCase() === key);
+    const id = ids.has(ref) ? ref : firstIdByName.get(key);
 
-    if (!item) {
+    if (id === undefined) {
       throw new AppErrorException(
         notFoundError(
           `No item "${ref}" on listId=${list.id}. Nothing was changed. Items: ${list.items.map((row) => `itemId=${row.id} ${row.productName}`).join("; ")}`,
@@ -42,10 +51,11 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
       );
     }
 
-    removed.add(item.id);
+    removed.add(id);
   }
 
   const items = list.items.filter((item) => !removed.has(item.id));
+  const indexById = new Map(items.map((item, index) => [item.id, index]));
   const changed: StoredShoppingListItem[] = [];
 
   for (const { itemId, ...patch } of edit.change ?? []) {
@@ -57,9 +67,9 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
       );
     }
 
-    const index = items.findIndex((item) => item.id === itemId);
+    const index = indexById.get(itemId);
 
-    if (index < 0) {
+    if (index === undefined) {
       throw new AppErrorException(
         notFoundError(`No list item ${itemId}. Read get_shopping_list for current item IDs.`),
       );

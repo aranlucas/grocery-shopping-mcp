@@ -288,6 +288,16 @@ describe("shopping list editing tools", () => {
     expect(result.text).toContain(`Added itemId=${String(saved?.items[2].id)}`);
   });
 
+  it("removes the first matching line when a product name occurs twice", async () => {
+    const { list, update, read } = await setupEdit([
+      { productName: "Milk", quantity: 1 },
+      { productName: "MILK", quantity: 2 },
+    ]);
+
+    await update({ listId: list.id, remove: ["milk"] });
+    expect((await read())?.items).toEqual([list.items[1]]);
+  });
+
   it("retains concurrent additions to the same saved list", async () => {
     const { list, update, read } = await setupEdit();
 

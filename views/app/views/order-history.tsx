@@ -3,6 +3,7 @@ import { Card, CardContent } from "../../shared/ui/card";
 
 import type { OrderHistoryContent } from "../../shared/types.js";
 
+import { keyedShoppingItems } from "../shopping-item-keys.js";
 import { SectionHeader } from "../../shared/components.js";
 
 type OrderHistoryViewProps = { data: OrderHistoryContent };
@@ -76,11 +77,8 @@ export function OrderHistoryView({ data }: OrderHistoryViewProps) {
         Items · {items.length}
       </p>
       <div className="divide-y divide-border">
-        {items.map((item, idx) => (
-          <div
-            key={item.upc ?? `${item.productName}:${idx}`}
-            className="flex items-center gap-2.5 py-2.5"
-          >
+        {keyedShoppingItems(items).map(({ item, key }) => (
+          <div key={key} className="flex items-center gap-2.5 py-2.5">
             <div className="flex size-6 shrink-0 items-center justify-center rounded bg-gray-100 text-gray-400">
               <svg
                 aria-hidden="true"

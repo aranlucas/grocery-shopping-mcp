@@ -129,13 +129,13 @@ describe("toProductData", () => {
     expect(toProductData(raw).aisle).toBeUndefined();
   });
 
-  it("omits missing optional fields from the serialized Kroger response", () => {
+  it("omits missing optional fields from the serialized Kroger response", async () => {
     const product = toProductData({
       upc: "123",
       images: [{ sizes: [{}] }],
     });
 
-    expect(JSON.parse(JSON.stringify(product))).toEqual({
+    await expect(Response.json(product).json()).resolves.toEqual({
       upc: "123",
       name: "Unknown product",
       available: true,

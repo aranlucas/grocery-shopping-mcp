@@ -16,6 +16,7 @@ import { ImageOffIcon, MapPinIcon } from "lucide-react";
 type SectionHeaderProps = {
   title: string;
   badge?: ReactNode;
+  countLabel?: string;
   subtitle?: string;
   trailing?: ReactNode;
 };
@@ -109,7 +110,13 @@ const PLUS_ICON = (
   </svg>
 );
 
-export function SectionHeader({ title, badge, subtitle, trailing }: SectionHeaderProps) {
+export function SectionHeader({
+  title,
+  badge,
+  countLabel,
+  subtitle,
+  trailing,
+}: SectionHeaderProps) {
   return (
     <div className="mbe-5">
       <div className="flex items-start justify-between gap-3">
@@ -118,6 +125,7 @@ export function SectionHeader({ title, badge, subtitle, trailing }: SectionHeade
             {title}
           </h1>
           {badge}
+          {countLabel && <span className="font-mono text-xs text-gray-400">{countLabel}</span>}
         </div>
         {trailing}
       </div>

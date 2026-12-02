@@ -201,17 +201,15 @@ export function PantryView({ data, setData, app, canCallTools }: PantryViewProps
   const { items, actionDetail } = data;
   const [now] = useState(() => Date.now());
 
-  const expiring = useMemo(
+  const { expiring = [], nonExpiring = [] } = useMemo(
     () =>
-      items.filter((i) => {
-        const expiry = classifyExpiry(i.expiresAt, now);
+      Object.groupBy(items, (item) => {
+        const { status } = classifyExpiry(item.expiresAt, now);
 
-        return expiry.status === "today" || expiry.status === "soon";
+        return status === "today" || status === "soon" ? "expiring" : "nonExpiring";
       }),
     [items, now],
   );
-
-  const nonExpiring = useMemo(() => items.filter((i) => !expiring.includes(i)), [items, expiring]);
 
   const handleRemove = useCallback(
     async (name: string) => {
@@ -262,11 +260,6 @@ export function PantryView({ data, setData, app, canCallTools }: PantryViewProps
     ).catch(console.error);
   }, [app, expiring.length]);
 
-  const headerBadge = useMemo(
-    () => <span className="font-mono text-xs text-gray-400">{items.length} items</span>,
-    [items.length],
-  );
-
   if (items.length === 0) {
     return (
       <div className="mx-auto max-w-2xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
@@ -282,7 +275,7 @@ export function PantryView({ data, setData, app, canCallTools }: PantryViewProps
 
   return (
     <div className="mx-auto max-w-2xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
-      <SectionHeader title="Pantry" badge={headerBadge} subtitle={actionDetail} />
+      <SectionHeader title="Pantry" countLabel={`${items.length} items`} subtitle={actionDetail} />
 
       {items.length >= 3 && (
         <div className="mbe-3 flex justify-end">
