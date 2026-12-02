@@ -5,8 +5,6 @@ export type {
   AddShoppingListToCartContent,
   AppData,
   AppViewName,
-  CartViewContent,
-  CartViewItemData,
   DealData,
   KitchenEquipmentContent,
   KitchenEquipmentItemData,

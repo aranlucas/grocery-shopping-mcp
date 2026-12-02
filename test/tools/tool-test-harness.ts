@@ -22,7 +22,6 @@ import type {
   ShoppingListStore,
   ShoppingStore,
 } from "@/utils/shopping-store.js";
-import type { CartHistoryItem } from "@/cart-operations.js";
 import type { CartStore } from "@/utils/cart-store.js";
 import type {
   EquipmentItem,
@@ -153,15 +152,6 @@ export function makeStorage(
 
         return pantryItems;
       },
-      updateQuantity: async (name, quantity) => {
-        const item = pantryItems.find((candidate) => candidate.productName === name);
-
-        if (item) {
-          item.quantity = quantity;
-        }
-
-        return pantryItems;
-      },
     },
     equipment: {
       add: async (items: EquipmentItem | EquipmentItem[]) => {
@@ -265,15 +255,6 @@ export function makeStorage(
       },
     },
     operations: cartOperationStore(),
-    cartMirror: {
-      getAll: async () => [],
-      append: async (items: CartHistoryItem[], addedAt: string) =>
-        items.map((item) => ({ ...item, addedAt })),
-    },
-    cartId: {
-      get: async () => null,
-      set: async () => {},
-    },
     preferredLocation: {
       set: async (location: PreferredLocation) => {
         preferredLocations.push(location);

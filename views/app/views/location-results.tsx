@@ -14,6 +14,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { ActionButton, Badge, DisplayModeToggle, SectionHeader } from "../../shared/components.js";
 import { PreferredStoreButton } from "../location-actions.js";
+import { Button } from "../../shared/ui/button";
 import { EmptyState } from "../../shared/status.js";
 
 type LocationCardProps = {
@@ -133,28 +134,16 @@ function LocationCard({ location, canCallTools, app, onViewDetails }: LocationCa
             {location.address.zipCode}
           </span>
           {mapsUrl && (
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="sm"
+              className="shrink-0"
               onClick={handleOpenMaps}
-              title="Open in Maps"
-              aria-label="Open in Maps"
-              className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-primary hover:opacity-80"
+              aria-label={`Map for ${location.name?.trim() ? location.name : (location.address.addressLine1 ?? "this store")}`}
             >
-              <svg
-                aria-hidden="true"
-                className="size-3"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth={2}
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"
-                />
-              </svg>
-            </button>
+              Map
+            </Button>
           )}
         </div>
       )}
@@ -177,9 +166,9 @@ function LocationCard({ location, canCallTools, app, onViewDetails }: LocationCa
           {location.phone}
         </div>
       )}
-      <div className="mbe-2.5 font-mono text-xs text-gray-300">{id}</div>
+      {id && <div className="mbe-2.5 font-mono text-xs text-gray-500">Store #{id}</div>}
 
-      <div className="flex gap-1.5 border-bs border-border pbs-2.5">
+      <div className="flex flex-wrap gap-1.5 border-bs border-border pbs-2.5">
         <PreferredStoreButton
           app={app}
           storeId={id}

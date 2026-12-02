@@ -237,25 +237,6 @@ describe("getQfcWeeklyDeals", () => {
       expect(chicken.price).toBe("See print ad");
     });
 
-    it("sets validFrom and validTill from circular dates", async () => {
-      setupPrintAdFetch();
-
-      const result = await getQfcWeeklyDeals({ locationId: "70500847" });
-
-      for (const deal of result.deals) {
-        expect(deal.validFrom).toBe(MOCK_PRINT_CIRCULAR.eventStartDate);
-        expect(deal.validTill).toBe(MOCK_PRINT_CIRCULAR.eventEndDate);
-      }
-    });
-
-    it("attaches printCircular to response", async () => {
-      setupPrintAdFetch();
-
-      const result = await getQfcWeeklyDeals({ locationId: "70500847" });
-
-      expect(result.printCircular?.eventId).toBe("evt-print-1");
-    });
-
     it("enriches print offers with structured DACS promotion details", async () => {
       fetchMock.mockImplementation((input: string | Request | URL) => {
         const url = urlOf(input);
@@ -729,7 +710,7 @@ describe("getQfcWeeklyDeals", () => {
       expect(result.warnings.some((warning) => warning.code === "print_ad_failed")).toBe(true);
     });
 
-    it("excludes zero-promo products from fallback sale discovery", async () => {
+    it("excludes products with missing or zero promo prices from fallback sale discovery", async () => {
       setupFailedPrintAdFetchForSearchFallback();
 
       const result = await getQfcWeeklyDeals({
@@ -737,43 +718,14 @@ describe("getQfcWeeklyDeals", () => {
         searchProducts: vi
           .fn<ProductSearchFn>()
           .mockResolvedValue([
-            makeProduct({ productId: "not-on-sale", regular: 4, promo: 0 }),
+            makeProduct({ productId: "missing-promo", regular: 4 }),
+            makeProduct({ productId: "zero-promo", regular: 4, promo: 0 }),
             makeProduct({ productId: "on-sale", regular: 4, promo: 3 }),
           ]),
       });
 
       expect(result.deals).toHaveLength(1);
       expect(result.deals[0].price).toBe("$3.00");
-    });
-
-    it("filters out search API products without promo pricing", async () => {
-      setupFailedPrintAdFetchForSearchFallback();
-
-      const searchProducts: ProductSearchFn = vi
-        .fn<ProductSearchFn>()
-        .mockImplementation(async (term: string) => {
-          if (term === "milk") {
-            return [
-              makeProduct({
-                productId: "0001111000001",
-                regular: 4.99,
-                promo: 2.99,
-              }),
-              makeProduct({ productId: "0001111000002", regular: 3.99 }), // no promo
-            ];
-          }
-
-          return [];
-        });
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      expect(result.deals.every((d) => d.price !== "See print ad")).toBe(true);
-      // Only the promo-priced product should appear
-      expect(result.deals.some((d) => d.savings?.includes("Save"))).toBe(true);
     });
 
     it("deduplicates search API results by productId", async () => {

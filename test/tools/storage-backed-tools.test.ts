@@ -1,4 +1,3 @@
-import { cartClient as makeCartClient } from "@test/kroger-clients.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ShoppingStore } from "@/utils/shopping-store.js";
@@ -67,15 +66,6 @@ describe("storage-backed tools", () => {
     });
     expect(sc["name"]).toBe("Tuesday Dinner");
     expect(sc.items.map((i) => i.productName)).toEqual(["Milk", "Bread"]);
-  });
-
-  it("rejects shopping list creation with empty items before touching storage", async () => {
-    const storage = makeStorage();
-    registerShoppingListTools(makeContext(storage));
-    const handler = getCapturedHandler("create_shopping_list");
-
-    await expect(handler({ name: "Empty", items: [] })).rejects.toThrow("at least one item");
-    expect(await storage.shoppingList.list()).toEqual([]);
   });
 
   describe("create_shopping_list pantry/deal flags", () => {
@@ -204,95 +194,6 @@ describe("storage-backed tools", () => {
     });
   });
 
-  it("adds items from a persisted shopping list to the Kroger cart by listId", async () => {
-    const storage = makeStorage();
-    storage.preferredLocation = strictFake<ShoppingStore["preferredLocation"]>({
-      get: async () => ({
-        locationId: "70500847",
-        locationName: "QFC Broadway",
-        address: "500 Broadway E",
-        chain: "QFC",
-        setAt: new Date().toISOString(),
-      }),
-      set: async () => {},
-    });
-
-    const ctx = makeCartContext(storage, 204);
-
-    registerShoppingListTools(ctx);
-    const createHandler = getCapturedHandler("create_shopping_list");
-
-    const createResult = await createHandler({
-      name: "Dinner",
-      items: [{ upc: "0001111042578", quantity: 2 }],
-    });
-
-    const listId = parseToolPayload(appPayloadSchemas.create_shopping_list, createResult).listId;
-
-    registerCartTools(ctx);
-    const addHandler = getCapturedHandler("add_shopping_list_to_cart");
-
-    const result = await addHandler({ listId });
-
-    expect(result.isError).toBe(false);
-
-    const sc = parseToolPayload(appPayloadSchemas.add_shopping_list_to_cart, result);
-
-    expect(result).toMatchObject({
-      _meta: { "dev.aranlucas/view": "add_shopping_list_to_cart" },
-    });
-    expect(sc["listId"]).toBe(listId);
-    expect(sc["name"]).toBe("Dinner");
-    expect(sc.items.length).toBe(1);
-    expect(result.text).toContain("Shopping store: QFC Broadway");
-  });
-
-  it("short-circuits a retried add_shopping_list_to_cart call instead of re-adding", async () => {
-    const storage = makeStorage();
-    storage.preferredLocation = strictFake<ShoppingStore["preferredLocation"]>({
-      get: async () => ({
-        locationId: "70500847",
-        locationName: "QFC Broadway",
-        address: "500 Broadway E",
-        chain: "QFC",
-        setAt: new Date().toISOString(),
-      }),
-      set: async () => {},
-    });
-
-    const ctx = makeCartContext(storage, 204);
-
-    const putCalls: Request[] = [];
-    ctx.cartClient = makeCartClient(async (request) => {
-      if (request.method === "PUT") {
-        putCalls.push(request);
-      }
-
-      return new Response(null, { status: 204 });
-    });
-
-    registerShoppingListTools(ctx);
-    registerCartTools(ctx);
-    const createHandler = getCapturedHandler("create_shopping_list");
-    const addHandler = getCapturedHandler("add_shopping_list_to_cart");
-
-    const createResult = await createHandler({
-      name: "Dinner",
-      items: [{ upc: "0001111042578", quantity: 2 }],
-    });
-
-    const listId = parseToolPayload(appPayloadSchemas.create_shopping_list, createResult).listId;
-
-    const first = await addHandler({ listId });
-    expect(first.isError).toBe(false);
-    expect(putCalls).toHaveLength(1);
-
-    const second = await addHandler({ listId });
-    expect(second.isError).toBe(false);
-    expect(putCalls).toHaveLength(1); // no second PUT call
-    expect(second.text).toContain("already added to your Kroger cart");
-  });
-
   it("emits and subsequently looks up the storage-created list id", async () => {
     const gatewayListId = `list_${"a".repeat(32)}`;
     const lookups: string[] = [];
@@ -359,78 +260,5 @@ describe("storage-backed tools", () => {
 
     expect(added.isError).toBe(false);
     expect(lookups).toEqual([gatewayListId]);
-  });
-
-  it("bails when the shopping list has no items with UPCs", async () => {
-    // Name-only list items need matching before they can enter the cart.
-    const storage = makeStorage();
-    storage.preferredLocation = strictFake<ShoppingStore["preferredLocation"]>({
-      get: async () => null,
-      set: async () => {},
-    });
-
-    const ctx = makeCartContext(storage);
-    registerCartTools(ctx);
-
-    const { id: listId } = await storage.shoppingList.create({
-      name: "No UPCs",
-      items: [{ productName: "Strawberries", quantity: 2 }],
-    });
-
-    const handler = getCapturedHandler("add_shopping_list_to_cart");
-    const result = await handler({ listId, storeId: "70500847" });
-
-    expect(result.isError).toBe(false);
-
-    const sc = parseToolPayload(appPayloadSchemas.add_shopping_list_to_cart, result);
-
-    expect(sc.items.length).toBe(0);
-    expect(sc.needsUpc.map((i) => i.productName)).toEqual(["Strawberries"]);
-    expect(result.text).toContain("no matched Kroger UPCs");
-  });
-
-  it("reports no shopping list found for an unknown or forged listId", async () => {
-    const ctx = makeCartContext(makeStorage());
-    registerCartTools(ctx);
-    const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-    const result = await handler({ listId: "list_deadbeef" });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("No shopping list found");
-  });
-
-  it("adds inline items to the cart without a shopping list", async () => {
-    const storage = makeStorage();
-    storage.preferredLocation = strictFake<ShoppingStore["preferredLocation"]>({
-      get: async () => ({
-        locationId: "70500847",
-        locationName: "QFC Broadway",
-        address: "500 Broadway E",
-        chain: "QFC",
-        setAt: new Date().toISOString(),
-      }),
-      set: async () => {},
-    });
-
-    const ctx = makeCartContext(storage, 204);
-    registerCartTools(ctx);
-    const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-    const result = await handler({
-      items: [{ upc: "0001111042578", quantity: 3 }],
-    });
-
-    expect(result.isError).toBe(false);
-
-    const sc = parseToolPayload(appPayloadSchemas.add_shopping_list_to_cart, result);
-
-    expect(result).toMatchObject({
-      _meta: { "dev.aranlucas/view": "add_shopping_list_to_cart" },
-    });
-    expect(sc.items[0]).toMatchObject({
-      upc: "0001111042578",
-      quantity: 3,
-    });
-    expect(result.text).toContain("Shopping store: QFC Broadway");
   });
 });

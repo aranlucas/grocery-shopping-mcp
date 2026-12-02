@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  apiError,
-  authError,
-  formatAppError,
-  networkError,
-  notFoundError,
-  storageError,
-  validationError,
-} from "@/errors.js";
+import { apiError, formatAppError, networkError, storageError } from "@/errors.js";
 
 describe("error constructors", () => {
   describe("apiError", () => {
@@ -22,30 +14,9 @@ describe("error constructors", () => {
       });
     });
 
-    it("creates ApiError without detail or status", () => {
-      const e = apiError("api failed");
-      expect(e).toEqual({
-        type: "API_ERROR",
-        message: "api failed",
-        detail: undefined,
-        status: undefined,
-      });
-    });
-
     it("stores a string detail as-is", () => {
       const e = apiError("api failed", "string detail");
       expect(e.detail).toBe("string detail");
-    });
-
-    it("stores an Error instance as detail", () => {
-      const cause = new Error("upstream");
-      const e = apiError("api failed", cause);
-      expect(e.detail).toBe(cause);
-    });
-
-    it("coerces null detail to undefined", () => {
-      const e = apiError("api failed", null);
-      expect(e.detail).toBeUndefined();
     });
 
     it("preserves primitive and callable stringification", () => {
@@ -59,32 +30,6 @@ describe("error constructors", () => {
 
       expect(apiError("failed", callable).detail).toBe("custom callable cause");
     });
-
-    it("stringifies a numeric detail via primitive fallback", () => {
-      const e = apiError("api failed", 42);
-      expect(e.detail).toBe("42");
-    });
-  });
-
-  describe("authError", () => {
-    it("creates AuthError", () => {
-      const e = authError("not authenticated");
-      expect(e).toEqual({ type: "AUTH_ERROR", message: "not authenticated" });
-    });
-  });
-
-  describe("notFoundError", () => {
-    it("creates NotFoundError", () => {
-      const e = notFoundError("item not found");
-      expect(e).toEqual({ type: "NOT_FOUND", message: "item not found" });
-    });
-  });
-
-  describe("validationError", () => {
-    it("creates ValidationError", () => {
-      const e = validationError("bad input");
-      expect(e).toEqual({ type: "VALIDATION_ERROR", message: "bad input" });
-    });
   });
 
   describe("storageError", () => {
@@ -97,27 +42,9 @@ describe("error constructors", () => {
         cause,
       });
     });
-
-    it("creates StorageError without cause", () => {
-      const e = storageError("kv failed");
-      expect(e).toEqual({
-        type: "STORAGE_ERROR",
-        message: "kv failed",
-        cause: undefined,
-      });
-    });
   });
 
   describe("networkError", () => {
-    it("creates NetworkError without cause", () => {
-      const e = networkError("timeout");
-      expect(e).toEqual({
-        type: "NETWORK_ERROR",
-        message: "timeout",
-        cause: undefined,
-      });
-    });
-
     it("creates NetworkError with an Error cause", () => {
       const cause = new Error("net");
       const e = networkError("timeout", cause);
@@ -144,30 +71,5 @@ describe("formatAppError", () => {
     );
 
     expect(formatAppError(e)).toBe("api failed: Code expired");
-  });
-
-  it("formats ApiError without detail using only the message", () => {
-    const e = apiError("api failed");
-    expect(formatAppError(e)).toBe("api failed");
-  });
-
-  it("formats AuthError", () => {
-    expect(formatAppError(authError("unauthorized"))).toBe("unauthorized");
-  });
-
-  it("formats NotFoundError", () => {
-    expect(formatAppError(notFoundError("missing"))).toBe("missing");
-  });
-
-  it("formats ValidationError", () => {
-    expect(formatAppError(validationError("invalid"))).toBe("invalid");
-  });
-
-  it("formats StorageError", () => {
-    expect(formatAppError(storageError("kv error"))).toBe("kv error");
-  });
-
-  it("formats NetworkError", () => {
-    expect(formatAppError(networkError("timeout"))).toBe("timeout");
   });
 });

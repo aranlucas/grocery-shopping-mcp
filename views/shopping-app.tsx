@@ -5,7 +5,6 @@ import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import { useState } from "react";
 
 import { AddToCartView } from "./app/views/add-to-cart.js";
-import { CartView } from "./app/views/cart.js";
 import { KitchenEquipmentView } from "./app/views/kitchen-equipment.js";
 import { LocationDetailView } from "./app/views/location-detail.js";
 import { LocationResultsView } from "./app/views/location-results.js";
@@ -122,7 +121,6 @@ function ToolInputLoading({ toolName = "" }: ToolInputLoadingProps) {
     case "create_shopping_list":
     case "get_shopping_list":
     case "update_shopping_list":
-    case "view_cart":
     case "shop_for_items":
     case "update_inventory":
     case "record_order":
@@ -212,7 +210,6 @@ function ShoppingAppInner({ app, toolResult, receivingInput, hostContext }: Shop
         <ShoppingListsView data={result} setData={setData} app={app} canCallTools={canCallTools} />
       ),
       add_shopping_list_to_cart: (result) => <AddToCartView data={result} />,
-      view_cart: (result) => <CartView data={result} app={app} />,
       pantry: (result) => (
         <PantryView data={result} setData={setData} app={app} canCallTools={canCallTools} />
       ),

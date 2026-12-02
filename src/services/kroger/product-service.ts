@@ -134,13 +134,4 @@ export class ProductService {
       return normalized.map((upc) => names.get(upc) ?? null);
     });
   }
-
-  async enrichProductName(upc: string, locationId?: string): Promise<string | null> {
-    return this.getProduct(upc, locationId).then(
-      Result.match({
-        onSuccess: (product) => product.description ?? null,
-        onFailure: () => null,
-      }),
-    );
-  }
 }

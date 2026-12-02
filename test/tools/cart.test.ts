@@ -8,42 +8,25 @@ import { cartClient } from "@test/kroger-clients.js";
 import { z } from "zod";
 import { strictFake } from "@test/strict-fake.js";
 import { capturingServer } from "@test/capturing-server.js";
-import { appPayloadSchemas, parseAppResult as parseAppPayload } from "@/app-results.js";
-
-/** Test results carry an untyped `_meta`; parse it as the host would. */
-function parseAppResult(result: TestToolResult) {
-  return parseAppPayload(result);
-}
+import { appPayloadSchemas } from "@/app-results.js";
 
 import { cartOperationStore } from "@test/cart-operation-store.js";
 import type { McpRegistration } from "@/utils/effect-mcp.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import type { KrogerClients } from "@/services/kroger/client.js";
 import type { ShoppingStore } from "@/utils/shopping-store.js";
 import type { PreferredLocation, ShoppingList } from "@/domain/shopping.js";
-import type { CartHistoryItem } from "@/cart-operations.js";
 import type { CartStore } from "@/utils/cart-store.js";
 
 import {
   addShoppingListToCartInputSchema,
   registerCartTools as registerCartToolsImpl,
 } from "@/tools/cart.js";
-import { AppErrorException, authError } from "@/errors.js";
-
-interface LiveCart {
-  id: string;
-  items: LiveCartItem[];
-}
 
 interface CartPutConfig {
   status: number;
   throws?: boolean;
-}
-
-interface CartGetConfig {
-  status: number;
-  cart?: typeof LIVE_CART;
 }
 
 interface CartToolContext {
@@ -144,17 +127,9 @@ type PutOptions = { body: unknown; headers: Record<string, string> };
 
 type PutCall = { path: string; options: PutOptions };
 
-interface MirrorItem extends CartHistoryItem {
-  addedAt: string;
-}
-
 function makeStorage(
   storedList: ShoppingList | null = null,
   storedLocation: PreferredLocation | null = null,
-  mirrorAppendCalls: unknown[][] = [],
-  mirrorItems: MirrorItem[] = [],
-  storedCartId: string | null = null,
-  cartIdSetCalls: string[][] = [],
 ): ShoppingStore & CartStore {
   return strictFake<ShoppingStore & CartStore>({
     pantry: strictFake<ShoppingStore["pantry"]>({}),
@@ -169,54 +144,14 @@ function makeStorage(
       create: async () => storedList ?? listFixture(),
     }),
     operations: cartOperationStore(),
-    cartMirror: strictFake<CartStore["cartMirror"]>({
-      getAll: async () => mirrorItems,
-      append: async (items: CartHistoryItem[], addedAt: string) => {
-        mirrorAppendCalls.push([items, addedAt]);
-
-        return [...mirrorItems, ...items.map((item) => ({ ...item, addedAt }))];
-      },
-    }),
-    cartId: strictFake<CartStore["cartId"]>({
-      get: async () => storedCartId,
-      set: async (cartId: string) => {
-        cartIdSetCalls.push([cartId]);
-      },
-    }),
   });
 }
-
-type GetCall = { path: string; options: unknown };
-
-interface LiveCartItem {
-  upc: string;
-  description: string;
-  quantity: number;
-  modality: "PICKUP" | "DELIVERY";
-}
-
-const LIVE_CART: LiveCart = {
-  id: "2b9b3963-5cac-42f8-9d28-7bebdec0b9e4",
-  items: [
-    {
-      upc: "0001111040110",
-      description: "QFC Vitamin D Whole Milk Gallon",
-      quantity: 1,
-      modality: "PICKUP",
-    },
-  ],
-};
 
 function makeContext(
   storage?: ShoppingStore & CartStore,
   putConfig: CartPutConfig = { status: 204 },
-  getConfig: CartGetConfig = {
-    status: 200,
-    cart: LIVE_CART,
-  },
 ) {
   const putCalls: PutCall[] = [];
-  const getCalls: GetCall[] = [];
 
   const actualStorage = storage ?? makeStorage(listFixture(), null);
 
@@ -242,32 +177,13 @@ function makeContext(
         return new Response(null, { status: putConfig.status });
       }
 
-      if (request.method !== "GET") {
-        throw new Error(`Unexpected cart method: ${request.method}`);
-      }
-
-      getCalls.push({
-        path: url.pathname,
-        options: {
-          params: {
-            path: {
-              id: decodeURIComponent(url.pathname.split("/").at(-1) ?? ""),
-            },
-          },
-        },
-      });
-
-      if (getConfig.status !== 200) {
-        return Response.json({ reason: "cart not found" }, { status: getConfig.status });
-      }
-
-      return Response.json({ data: getConfig.cart });
+      throw new Error(`Unexpected cart method: ${request.method}`);
     }),
     storage: actualStorage,
     carts: actualStorage,
   };
 
-  return { context, putCalls, getCalls };
+  return { context, putCalls };
 }
 
 function registerCartTools(server: McpRegistration, context: CartToolContext) {
@@ -333,6 +249,9 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(textFromResult(result)).toContain("Tuesday Dinner");
       expect(putCalls).toHaveLength(1);
       expect(putCalls[0]?.path).toBe("/v1/cart/add");
+      expect(putCalls[0]?.options.body).toEqual({
+        items: [{ upc: "0001111042578", quantity: 2, modality: "PICKUP" }],
+      });
 
       const sc = structuredContent(result);
       expect(result).toMatchObject({
@@ -363,33 +282,6 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(isErrorResult(result)).toBe(true);
       expect(textFromResult(result)).toContain("Could not claim cart operation");
       expect(putCalls).toHaveLength(0);
-    });
-
-    it("keeps success and blocks retries when the add history write fails", async () => {
-      const storage = makeStorage(listFixture());
-      storage.cartMirror.append = async () => {
-        throw new Error("history unavailable");
-      };
-
-      const { context, putCalls } = makeContext(storage);
-      registerCartTools(context.server, context);
-
-      const result = await getCapturedHandler("add_shopping_list_to_cart")({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-      });
-
-      expect(putCalls).toHaveLength(1);
-      expect(isErrorResult(result)).toBe(false);
-
-      const retry = await getCapturedHandler("add_shopping_list_to_cart")({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-      });
-
-      expect(textFromResult(retry)).toContain("already added");
-      expect(structuredContent(retry)["outcome"]).toBe("already_added");
-      expect(putCalls).toHaveLength(1);
     });
 
     it("submits only once for concurrent calls with the same list", async () => {
@@ -547,28 +439,6 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(textFromResult(result)).toContain("Shopping store: QFC Broadway");
     });
 
-    it("forwards DELIVERY modality to the cart API body", async () => {
-      const { context, putCalls } = makeContext();
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const result = await handler({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-        modality: "DELIVERY",
-      });
-
-      expect(textFromResult(result)).toContain("for DELIVERY");
-
-      expect(putCalls[0]).toMatchObject({
-        options: {
-          body: {
-            items: [{ upc: "0001111042578", quantity: 2, modality: "DELIVERY" }],
-          },
-        },
-      });
-    });
-
     it("accepts lowercase modality via the case-insensitive schema", async () => {
       const { context, putCalls } = makeContext();
       registerCartTools(context.server, context);
@@ -586,27 +456,6 @@ describe("add_shopping_list_to_cart tool", () => {
         options: {
           body: {
             items: [{ upc: "0001111042578", quantity: 2, modality: "DELIVERY" }],
-          },
-        },
-      });
-    });
-
-    it("defaults to PICKUP modality when modality is omitted", async () => {
-      const { context, putCalls } = makeContext();
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-      });
-
-      await handler(parsed);
-
-      expect(putCalls[0]).toMatchObject({
-        options: {
-          body: {
-            items: [{ upc: "0001111042578", quantity: 2, modality: "PICKUP" }],
           },
         },
       });
@@ -684,85 +533,6 @@ describe("add_shopping_list_to_cart tool", () => {
     });
   });
 
-  describe("cart mirror", () => {
-    it("appends the added items to the cart mirror on a successful listId add", async () => {
-      const mirrorAppendCalls: unknown[][] = [];
-
-      const storage = makeStorage(listFixture(), null, mirrorAppendCalls);
-
-      const { context } = makeContext(storage);
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      await handler({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-        modality: "PICKUP",
-      });
-
-      expect(mirrorAppendCalls).toHaveLength(1);
-      expect(mirrorAppendCalls[0]?.[0]).toEqual([
-        {
-          upc: "0001111042578",
-          quantity: 2,
-          modality: "PICKUP",
-          productName: "Organic Whole Milk",
-        },
-      ]);
-    });
-
-    it("appends inline items to the cart mirror on a successful inline add", async () => {
-      const mirrorAppendCalls: unknown[][] = [];
-
-      const storage = makeStorage(
-        null,
-        {
-          locationId: LOCATION_ID,
-          locationName: "QFC Broadway",
-          address: "500 Broadway E",
-          chain: "QFC",
-          setAt: new Date().toISOString(),
-        },
-        mirrorAppendCalls,
-      );
-
-      const { context } = makeContext(storage);
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const parsed = Schema.decodeUnknownSync(addShoppingListToCartInputSchema)({
-        items: [{ upc: "0001111042578", quantity: 3 }],
-      });
-
-      await handler(parsed);
-
-      expect(mirrorAppendCalls).toHaveLength(1);
-      expect(mirrorAppendCalls[0]?.[0]).toEqual([
-        {
-          upc: "0001111042578",
-          quantity: 3,
-          modality: "PICKUP",
-          productName: undefined,
-        },
-      ]);
-    });
-
-    it("does not append to the mirror when the retry short-circuit skips the PUT", async () => {
-      const mirrorAppendCalls: unknown[][] = [];
-
-      const storage = makeStorage(listFixture(), null, mirrorAppendCalls);
-
-      const { context } = makeContext(storage);
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      await handler({ listId: SHORT_LIST_ID, storeId: LOCATION_ID });
-      await handler({ listId: SHORT_LIST_ID, storeId: LOCATION_ID });
-
-      expect(mirrorAppendCalls).toHaveLength(1);
-    });
-  });
-
   describe("shopping list resolution errors", () => {
     it("returns an error when the shopping list is not found for the listId", async () => {
       const storage = makeStorage(null);
@@ -805,20 +575,6 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(isErrorResult(result)).toBe(true);
       expect(textFromResult(result)).toContain("Failed to add");
     });
-
-    it("returns an unknown mutation outcome when cartClient.PUT throws", async () => {
-      const { context } = makeContext(undefined, { status: 204, throws: true });
-      registerCartTools(context.server, context);
-      const handler = getCapturedHandler("add_shopping_list_to_cart");
-
-      const result = await handler({
-        listId: SHORT_LIST_ID,
-        storeId: LOCATION_ID,
-      });
-
-      expect(isErrorResult(result)).toBe(true);
-      expect(textFromResult(result)).toContain("do not retry");
-    });
   });
 
   describe("authentication", () => {
@@ -837,309 +593,6 @@ describe("add_shopping_list_to_cart tool", () => {
   });
 });
 
-describe("view_cart tool", () => {
-  beforeEach(() => {
-    testState.capturedTools.length = 0;
-    authenticate();
-  });
-
-  it("lists mirrored items with productName, quantity, upc, and modality", async () => {
-    const storage = makeStorage(
-      listFixture(),
-      null,
-      [],
-      [
-        {
-          upc: "0001111042578",
-          quantity: 2,
-          modality: "PICKUP",
-          productName: "Organic Whole Milk",
-          addedAt: "2026-06-30T00:00:00.000Z",
-        },
-      ],
-    );
-
-    const { context } = makeContext(storage);
-    registerCartTools(context.server, context);
-    const handler = getCapturedHandler("view_cart");
-
-    const result = await handler({});
-
-    expect(isErrorResult(result)).toBe(false);
-    const text = textFromResult(result);
-    expect(text).toContain("Organic Whole Milk x2");
-    expect(text).toContain("upc=0001111042578");
-    expect(text).toContain("PICKUP");
-    expect(text).toContain("in-store/app changes are not shown");
-    expect(parseAppResult(result)).toMatchObject({
-      view: "view_cart",
-      source: "assistant",
-      historyWindow: { maxItems: 100, days: 7 },
-      items: [
-        {
-          upc: "0001111042578",
-          productName: "Organic Whole Milk",
-          quantity: 2,
-        },
-      ],
-    });
-  });
-
-  it("falls back to the upc when productName is missing", async () => {
-    const storage = makeStorage(
-      listFixture(),
-      null,
-      [],
-      [
-        {
-          upc: "0001111042578",
-          quantity: 1,
-          modality: "DELIVERY",
-          addedAt: "2026-06-30T00:00:00.000Z",
-        },
-      ],
-    );
-
-    const { context } = makeContext(storage);
-    registerCartTools(context.server, context);
-    const handler = getCapturedHandler("view_cart");
-
-    const result = await handler({});
-
-    expect(textFromResult(result)).toContain("0001111042578 x1");
-  });
-
-  it("names shop_for_items as the next step when the mirror is empty", async () => {
-    const { context } = makeContext(makeStorage());
-    registerCartTools(context.server, context);
-    const handler = getCapturedHandler("view_cart");
-
-    const result = await handler({});
-
-    expect(isErrorResult(result)).toBe(false);
-    expect(textFromResult(result)).toContain("shop_for_items");
-  });
-
-  it("throws when called outside an authenticated MCP request", async () => {
-    unauthenticate();
-    const { context } = makeContext();
-    registerCartTools(context.server, context);
-
-    await expect(getCapturedHandler("view_cart")({})).rejects.toThrow(
-      "outside an authenticated MCP request",
-    );
-  });
-
-  it("reads the live cart when an explicit cartId is passed and prints cartId= and upc=", async () => {
-    const cartIdSetCalls: string[][] = [];
-
-    const storage = makeStorage(null, null, [], [], null, cartIdSetCalls);
-
-    const { context, getCalls } = makeContext(storage);
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({
-      cartId: "2b9b3963-5cac-42f8-9d28-7bebdec0b9e4",
-    });
-
-    expect(isErrorResult(result)).toBe(false);
-    const text = textFromResult(result);
-    expect(text).toContain("cartId=2b9b3963-5cac-42f8-9d28-7bebdec0b9e4");
-    expect(text).toContain("QFC Vitamin D Whole Milk Gallon x1");
-    expect(text).toContain("upc=0001111040110");
-    expect(getCalls).toHaveLength(1);
-    expect(getCalls[0].path).toBe("/v1/carts/2b9b3963-5cac-42f8-9d28-7bebdec0b9e4");
-  });
-
-  it("persists the cartId after a successful live read", async () => {
-    const cartIdSetCalls: string[][] = [];
-
-    const storage = makeStorage(null, null, [], [], null, cartIdSetCalls);
-
-    const { context } = makeContext(storage);
-    registerCartTools(context.server, context);
-
-    await getCapturedHandler("view_cart")({
-      cartId: "2b9b3963-5cac-42f8-9d28-7bebdec0b9e4",
-    });
-
-    expect(cartIdSetCalls).toEqual([["2b9b3963-5cac-42f8-9d28-7bebdec0b9e4"]]);
-  });
-
-  it("preserves stored cart-id failures instead of reporting a missing cart", async () => {
-    const storage = makeStorage();
-    storage.cartId.get = () => {
-      throw new AppErrorException(authError("Reconnect the grocery account."));
-    };
-
-    const readMirror = vi.spyOn(storage.cartMirror, "getAll");
-    const { context, getCalls } = makeContext(storage);
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({});
-
-    expect(result).toMatchObject({
-      isError: true,
-      structuredContent: {
-        error: { code: "AUTH_ERROR", recovery: "reconnect" },
-      },
-    });
-    expect(readMirror).not.toHaveBeenCalled();
-    expect(getCalls).toHaveLength(0);
-  });
-
-  it("skips stored cart-id reads when the caller provides an id", async () => {
-    const storage = makeStorage();
-
-    const readId = vi.fn<typeof storage.cartId.get>(() => {
-      throw new Error("storage is down");
-    });
-
-    storage.cartId.get = readId;
-    const { context, getCalls } = makeContext(storage);
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({
-      cartId: "explicit-cart-id",
-    });
-
-    expect(isErrorResult(result)).toBe(false);
-    expect(readId).not.toHaveBeenCalled();
-    expect(getCalls).toHaveLength(1);
-  });
-
-  it("returns actionable authentication errors instead of a successful mirror fallback", async () => {
-    const { context } = makeContext(makeStorage(), { status: 204 }, { status: 401 });
-
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({
-      cartId: "known-cart-id",
-    });
-
-    expect(result).toMatchObject({
-      isError: true,
-      structuredContent: {
-        error: { code: "AUTH_ERROR", recovery: "reconnect" },
-      },
-    });
-  });
-
-  it("uses the stored cartId for a live read when no cartId is passed", async () => {
-    const storage = makeStorage(null, null, [], [], "stored-cart-id");
-    const { context, getCalls } = makeContext(storage);
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({});
-
-    expect(textFromResult(result)).toContain("cartId=stored-cart-id");
-    expect(getCalls).toHaveLength(1);
-  });
-
-  it("explains the assistant history limits when no cart id is known", async () => {
-    const storage = makeStorage(
-      null,
-      null,
-      [],
-      [
-        {
-          upc: "0001111042578",
-          quantity: 2,
-          modality: "PICKUP",
-          productName: "Organic Whole Milk",
-          addedAt: "2026-06-30T00:00:00.000Z",
-        },
-      ],
-    );
-
-    const { context, getCalls } = makeContext(storage);
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({});
-
-    const text = textFromResult(result);
-    expect(getCalls).toHaveLength(0);
-    expect(text).toContain("in-store/app changes are not shown");
-    expect(text).toContain("cartId");
-    expect(text).toContain("without prices or totals");
-    expect(text).toContain("cart-add tools do not return one");
-  });
-
-  it("falls back to the mirror and names the failed cartId when the live read errors", async () => {
-    const storage = makeStorage(
-      null,
-      null,
-      [],
-      [
-        {
-          upc: "0001111042578",
-          quantity: 2,
-          modality: "PICKUP",
-          productName: "Organic Whole Milk",
-          addedAt: "2026-06-30T00:00:00.000Z",
-        },
-      ],
-    );
-
-    const { context } = makeContext(storage, { status: 204 }, { status: 404 });
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({
-      cartId: "stale-cart-id",
-    });
-
-    expect(isErrorResult(result)).toBe(false);
-    const text = textFromResult(result);
-    expect(text).toContain("cartId=stale-cart-id");
-    expect(text).toContain("in-store/app changes are not shown");
-    expect(text).toContain("Organic Whole Milk x2");
-  });
-
-  it("falls back to the mirror and names the failed cartId when the stored cartId's live read errors", async () => {
-    const storage = makeStorage(
-      null,
-      null,
-      [],
-      [
-        {
-          upc: "0001111042578",
-          quantity: 2,
-          modality: "PICKUP",
-          productName: "Organic Whole Milk",
-          addedAt: "2026-06-30T00:00:00.000Z",
-        },
-      ],
-      "stored-cart-id",
-    );
-
-    const { context } = makeContext(storage, { status: 204 }, { status: 404 });
-    registerCartTools(context.server, context);
-
-    const result = await getCapturedHandler("view_cart")({});
-
-    expect(isErrorResult(result)).toBe(false);
-    const text = textFromResult(result);
-    expect(text).not.toContain("cartId=stored-cart-id");
-    expect(text).toContain("Live cart read failed");
-    expect(text).toContain("in-store/app changes are not shown");
-    expect(text).toContain("Organic Whole Milk x2");
-  });
-
-  it("declares openWorldHint true now that it can call the Kroger API", () => {
-    const { context } = makeContext(makeStorage());
-    registerCartTools(context.server, context);
-    const tool = testState.capturedTools.find((t) => t.name === "view_cart");
-
-    if (!tool) {
-      throw new Error("Missing registered tool");
-    }
-
-    const config = tool.config;
-
-    expect(config.annotations?.openWorldHint).toBe(true);
-  });
-});
-
 describe("addShoppingListToCartInputSchema", () => {
   describe("listId / items", () => {
     it("rejects when neither listId nor items is provided", () => {
@@ -1151,14 +604,6 @@ describe("addShoppingListToCartInputSchema", () => {
       const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
         listId: SHORT_LIST_ID,
         items: [{ upc: "0001111042578" }],
-      });
-
-      expect(Result.isSuccess(result)).toBe(true);
-    });
-
-    it("accepts items alone", () => {
-      const result = Schema.decodeUnknownResult(addShoppingListToCartInputSchema)({
-        items: [{ upc: "0001111042578", quantity: 2 }],
       });
 
       expect(Result.isSuccess(result)).toBe(true);

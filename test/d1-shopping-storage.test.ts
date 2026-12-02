@@ -42,8 +42,6 @@ describe("D1 shopping storage", () => {
     expect(await other.pantry.getAll()).toEqual([]);
     expect(await other.equipment.getAll()).toEqual([]);
 
-    await user.pantry.updateQuantity("EGGS", 4);
-    expect(await user.pantry.getAll()).toMatchObject([{ quantity: 4 }]);
     await user.pantry.remove("eggs");
     await user.equipment.remove("SKILLET");
     await user.preferredLocation.delete();

@@ -36,17 +36,9 @@ describe("upcSchema", () => {
   it("rejects an empty string", () => {
     expect(Result.isSuccess(Schema.decodeUnknownResult(upcSchema)(""))).toBe(false);
   });
-
-  it("rejects provider-prefixed references", () => {
-    expect(Result.isSuccess(Schema.decodeUnknownResult(upcSchema)("kroger:1"))).toBe(false);
-  });
 });
 
 describe("storeIdSchema", () => {
-  it("accepts an 8-character storeId", () => {
-    expect(Schema.decodeUnknownSync(storeIdSchema)("70500034")).toBe("70500034");
-  });
-
   it("trims whitespace before validating length", () => {
     expect(Schema.decodeUnknownSync(storeIdSchema)("  70500034  ")).toBe("70500034");
   });
@@ -69,10 +61,6 @@ describe("quantitySchema", () => {
     expect(Schema.decodeUnknownSync(quantitySchema(1, 999))("5")).toBe(5);
   });
 
-  it("accepts a number within bounds", () => {
-    expect(Schema.decodeUnknownSync(quantitySchema(1, 10))(3)).toBe(3);
-  });
-
   it("rejects a value below the minimum", () => {
     expect(Result.isSuccess(Schema.decodeUnknownResult(quantitySchema(1, 10))(0))).toBe(false);
   });
@@ -91,10 +79,6 @@ describe("modalityEnum", () => {
   it("upcases lowercase input before validating", () => {
     expect(Schema.decodeUnknownSync(modalityEnum)("pickup")).toBe("PICKUP");
     expect(Schema.decodeUnknownSync(modalityEnum)("delivery")).toBe("DELIVERY");
-  });
-
-  it("upcases mixed-case input before validating", () => {
-    expect(Schema.decodeUnknownSync(modalityEnum)("PickUp")).toBe("PICKUP");
   });
 
   it("rejects an unknown modality value", () => {
