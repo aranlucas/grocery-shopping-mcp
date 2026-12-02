@@ -12,7 +12,7 @@ import {
   isUpcTerm,
 } from "../services/kroger/catalog-workload.js";
 import { formatProductSearchMarkdown } from "../utils/format-response.js";
-import { fromResult, safeStorage } from "../utils/result.js";
+import { storage } from "../utils/result.js";
 import type { PreferredLocationStore } from "../utils/shopping-store.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
@@ -94,29 +94,22 @@ export function registerProductTools(
         let locationId = storeId;
 
         if (!locationId) {
-          const preferred = yield* fromResult(() =>
-            safeStorage(() => preferredLocation.get(), "fetch preferred location"),
-          );
+          const preferred = yield* preferredLocation
+            .get()
+            .pipe(storage("fetch preferred location"));
 
           locationId = preferred?.locationId;
         }
 
         const progressToken = requestContext.progressToken;
 
-        const { results, exactUpcs } = yield* fromResult(() =>
-          productService.resolveProducts(
-            terms,
-            { locationId, limitPerTerm },
-            async (completed, total) => {
-              if (progressToken === undefined) {
-                return;
-              }
-
-              await Effect.runPromise(
-                requestContext.progress({ progressToken, progress: completed, total }),
-              );
-            },
-          ),
+        const { results, exactUpcs } = yield* productService.resolveProducts(
+          terms,
+          { locationId, limitPerTerm },
+          (completed, total) =>
+            progressToken === undefined
+              ? Effect.void
+              : requestContext.progress({ progressToken, progress: completed, total }),
         );
 
         const totalProducts = results.reduce(
@@ -126,8 +119,7 @@ export function registerProductTools(
 
         const failures = results.filter((result) => result.status === "failed");
 
-        const failure =
-          failures.find((result) => result.error.type === "AUTH_ERROR") ?? failures[0];
+        const failure = failures.find((result) => result.error._tag === "AuthError") ?? failures[0];
 
         if (totalProducts === 0 && failure) {
           return yield* Effect.fail(failure.error);

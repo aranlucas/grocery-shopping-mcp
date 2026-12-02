@@ -1,63 +1,68 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchWithReadRetry } from "@/utils/fetch.js";
+import { Effect } from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { describe, expect, it, vi } from "vitest";
+import { abortWith, provideFetch, withReadRetry, type WebFetch } from "@/utils/fetch.js";
 
-afterEach(() => vi.unstubAllGlobals());
+/** Send one request through a retrying Effect HTTP client over `transport`. */
+function send(request: Request, transport: WebFetch) {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const client = withReadRetry(yield* HttpClient.HttpClient);
+
+      return yield* client.execute(HttpClientRequest.fromWeb(request));
+    }).pipe(abortWith(request.signal), provideFetch(transport)),
+  );
+}
 
 describe("selective read retry", () => {
   it("retries a transient read once", async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
+    const transport = vi
+      .fn<WebFetch>()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(Response.json({ items: [] }));
 
-    vi.stubGlobal("fetch", fetcher);
-
-    const response = await fetchWithReadRetry(new Request("https://gateway.example/pantry"));
+    const response = await send(new Request("https://gateway.example/pantry"), transport);
 
     expect(response.status).toBe(200);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
   it.each(["POST", "PUT", "PATCH", "DELETE"])(
     "never repeats %s on upstream failure",
     async (method) => {
-      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+      const transport = vi.fn<WebFetch>().mockResolvedValue(new Response(null, { status: 503 }));
 
-      vi.stubGlobal("fetch", fetcher);
-      expect(
-        (await fetchWithReadRetry(new Request("https://gateway.example/cart", { method }))).status,
-      ).toBe(503);
-      expect(fetcher).toHaveBeenCalledTimes(1);
+      const response = await send(
+        new Request("https://gateway.example/cart", { method }),
+        transport,
+      );
+
+      expect(response.status).toBe(503);
+      expect(transport).toHaveBeenCalledTimes(1);
     },
   );
 
   it("does not override Retry-After", async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
+    const transport = vi
+      .fn<WebFetch>()
       .mockResolvedValue(new Response(null, { status: 503, headers: { "retry-after": "60" } }));
 
-    vi.stubGlobal("fetch", fetcher);
-    await fetchWithReadRetry(new Request("https://gateway.example/pantry"));
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    await send(new Request("https://gateway.example/pantry"), transport);
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it("cancels before a delayed retry", async () => {
     const controller = new AbortController();
 
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+    const transport = vi.fn<WebFetch>().mockImplementation(async () => {
       controller.abort(new Error("request cancelled"));
 
       return new Response(null, { status: 503 });
     });
 
-    vi.stubGlobal("fetch", fetcher);
     await expect(
-      fetchWithReadRetry(
-        new Request("https://gateway.example/pantry", {
-          signal: controller.signal,
-        }),
-      ),
+      send(new Request("https://gateway.example/pantry", { signal: controller.signal }), transport),
     ).rejects.toThrow("request cancelled");
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 });

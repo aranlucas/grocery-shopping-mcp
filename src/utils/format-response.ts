@@ -194,7 +194,7 @@ export function formatProductSearchMarkdown(
     lines.push(`${result.term}:`);
     const exact = options.exactUpcs?.has(result.term) ?? false;
 
-    if (exact && result.status === "failed" && result.error.type === "NOT_FOUND") {
+    if (exact && result.status === "failed" && result.error._tag === "NotFoundError") {
       lines.push("- No Kroger product has this UPC.");
     } else if (exact && result.status === "success") {
       lines.push(

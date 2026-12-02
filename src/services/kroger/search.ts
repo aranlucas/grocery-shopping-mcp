@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Cause, Effect } from "effect";
 /**
  * Kroger product search, shared by the product search tool, the
  * `search_products` MCP App payload, and `shop_for_items`. Those three need the
@@ -9,7 +9,6 @@ import type { KrogerClients } from "./client.js";
 import type { components as ProductComponents, operations } from "./product.js";
 
 import { validationError } from "../../errors.js";
-import { fromApiResponse } from "../../utils/result.js";
 
 import { MAX_TEXT_TERMS, mapCatalogRequests } from "./catalog-workload.js";
 
@@ -44,36 +43,73 @@ function toKrogerTerm(term: string): string {
   return term.trim().split(/\s+/).slice(0, MAX_TERM_WORDS).join(" ");
 }
 
-export async function searchProductsForTerms(
+/** Progress after each finished term; a failed notification never fails the search. */
+export type SearchProgress = (completed: number, total: number) => Effect.Effect<void, unknown>;
+
+export function notifyProgress(
+  onComplete: SearchProgress | undefined,
+  completed: number,
+  total: number,
+) {
+  return onComplete
+    ? onComplete(completed, total).pipe(
+        Effect.catchCause((cause) =>
+          Effect.sync(() =>
+            console.warn("Search progress notification failed:", Cause.squash(cause)),
+          ),
+        ),
+      )
+    : Effect.void;
+}
+
+function sortPickupFirst(products: Product[]) {
+  return products.toSorted((a, b) => {
+    const aPickup = a.items?.[0]?.fulfillment?.curbside === true;
+    const bPickup = b.items?.[0]?.fulfillment?.curbside === true;
+
+    if (aPickup === bPickup) {
+      return 0;
+    }
+
+    return aPickup ? -1 : 1;
+  });
+}
+
+/** Search Kroger for each term. Per-term failures are results, so this never fails. */
+export function searchProductsForTerms(
   productClient: KrogerClients["productClient"],
   requests: ProductSearchRequest[],
   params: ProductSearchOptions,
-  onSearchComplete?: (completed: number, total: number) => Promise<void> | void,
-): Promise<ProductSearchResult[]> {
+  onSearchComplete?: SearchProgress,
+): Effect.Effect<ProductSearchResult[]> {
   if (requests.length > MAX_TEXT_TERMS) {
-    return requests.map((request) => ({
-      ...request,
-      status: "failed" as const,
-      error: validationError(`Maximum ${MAX_TEXT_TERMS} text search terms per call.`),
-    }));
+    return Effect.succeed(
+      requests.map((request) => ({
+        ...request,
+        status: "failed" as const,
+        error: validationError(`Maximum ${MAX_TEXT_TERMS} text search terms per call.`),
+      })),
+    );
   }
 
   let completedSearches = 0;
   const totalSearches = requests.length;
 
-  const results = await mapCatalogRequests(requests, async (request) => {
+  const search = (request: ProductSearchRequest): Effect.Effect<ProductSearchResult> => {
     const term = toKrogerTerm(request.term);
 
     if (term.length < MIN_TERM_CHARS) {
-      completedSearches++;
+      return Effect.sync(() => {
+        completedSearches++;
 
-      return {
-        ...request,
-        status: "failed" as const,
-        error: validationError(
-          `"${request.term}" is too short; Kroger needs at least ${MIN_TERM_CHARS} characters. Search by the full product name.`,
-        ),
-      };
+        return {
+          ...request,
+          status: "failed" as const,
+          error: validationError(
+            `"${request.term}" is too short; Kroger needs at least ${MIN_TERM_CHARS} characters. Search by the full product name.`,
+          ),
+        };
+      });
     }
 
     const queryParams: operations["productGet"]["parameters"]["query"] = {
@@ -86,64 +122,40 @@ export async function searchProductsForTerms(
       queryParams["filter.locationId"] = params.locationId;
     }
 
-    const apiResult = await fromApiResponse(
-      () =>
-        productClient.GET("/v1/products", {
-          params: { query: queryParams },
+    return productClient
+      .GET(
+        "/v1/products",
+        { params: { query: queryParams } },
+        `search products for "${request.term}"`,
+      )
+      .pipe(
+        Effect.match({
+          onSuccess: (data): ProductSearchResult => ({
+            ...request,
+            status: "success",
+            products: sortPickupFirst(
+              (data?.data ?? []).filter((product) => Boolean(product.upc?.trim())),
+            ),
+          }),
+          onFailure: (error): ProductSearchResult => {
+            logProductSearchError(request.term, error);
+
+            return { ...request, status: "failed", error };
+          },
         }),
-      `search products for "${request.term}"`,
-    );
+        Effect.tap(() => {
+          completedSearches++;
 
-    completedSearches++;
+          return notifyProgress(onSearchComplete, completedSearches, totalSearches);
+        }),
+      );
+  };
 
-    if (onSearchComplete) {
-      try {
-        await onSearchComplete(completedSearches, totalSearches);
-      } catch (cause) {
-        console.warn("Search progress notification failed:", cause);
-      }
-    }
-
-    return Result.match(apiResult, {
-      onSuccess: (data) => ({
-        ...request,
-        status: "success" as const,
-        products: (data?.data ?? []).filter((product) => Boolean(product.upc?.trim())),
-      }),
-      onFailure: (error) => {
-        logProductSearchError(request.term, error);
-
-        return { ...request, status: "failed" as const, error };
-      },
-    });
-  });
-
-  for (const result of results) {
-    if (result.status === "success" && result.products.length > 0) {
-      result.products.sort((a, b) => {
-        const aItem = a.items?.[0];
-        const bItem = b.items?.[0];
-        const aPickup = aItem?.fulfillment?.curbside === true;
-        const bPickup = bItem?.fulfillment?.curbside === true;
-
-        if (aPickup && !bPickup) {
-          return -1;
-        }
-
-        if (!aPickup && bPickup) {
-          return 1;
-        }
-
-        return 0;
-      });
-    }
-  }
-
-  return results;
+  return mapCatalogRequests(requests, search);
 }
 
 export function logProductSearchError(term: string, error: AppError) {
-  if (error.type === "AUTH_ERROR") {
+  if (error._tag === "AuthError") {
     console.warn(`Search unavailable for "${term}":`, error.message);
 
     return;

@@ -77,12 +77,12 @@ describe("shopping profile with weekly deals", () => {
     fetchDeals.mockReset().mockResolvedValue(dealsResponse());
     context = makeContext(makeStorage());
     context.fetchDeals = fetchDeals;
-    await context.pantry.add({
+    await context.storage.pantry.add({
       productName: "Rice",
       quantity: 2,
       addedAt: new Date().toISOString(),
     });
-    await context.preferredLocation.set(PREFERRED_STORE);
+    await context.storage.preferredLocation.set(PREFERRED_STORE);
     cache = new Map();
     const kv = memoryKv(cache);
     readCache = vi.spyOn(kv, "get");
@@ -149,16 +149,16 @@ describe("shopping profile with weekly deals", () => {
   });
 
   it("honors an explicit Kroger store without changing the preferred store", async () => {
-    await context.preferredLocation.set(OTHER_STORE);
+    await context.storage.preferredLocation.set(OTHER_STORE);
     await call({ includeWeeklyDeals: true, storeId: ` ${STORE_ID} ` });
     expect(fetchDeals).toHaveBeenCalledWith(expect.objectContaining({ locationId: STORE_ID }));
-    expect(await context.preferredLocation.get()).toMatchObject({
+    expect(await context.storage.preferredLocation.get()).toMatchObject({
       locationId: "70500123",
     });
   });
 
   it("preserves pantry context and store recovery guidance without a preferred store", async () => {
-    context.preferredLocation.get = async () => null;
+    context.storage.preferredLocation.get = async () => null;
     const result = await call({ includeWeeklyDeals: true });
     expect(result.isError).toBe(false);
     expect(result.text).toContain("Weekly deals unavailable");
@@ -169,7 +169,7 @@ describe("shopping profile with weekly deals", () => {
   });
 
   it("supports planning from deals with an empty pantry", async () => {
-    await context.pantry.clear();
+    await context.storage.pantry.clear();
     const result = await call({ includeWeeklyDeals: true });
     expect(result.isError).toBe(false);
     expect(result.text).toContain("Pantry:\n- empty");

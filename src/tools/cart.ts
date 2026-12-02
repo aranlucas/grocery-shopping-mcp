@@ -1,7 +1,7 @@
 import { CoercedNumber } from "../utils/schema.js";
 import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
-import { Schema, Effect, Result } from "effect";
+import { Fiber, Schema, Effect, Result } from "effect";
 
 import type { AppError } from "../errors.js";
 import type { components } from "../services/kroger/cart.js";
@@ -14,10 +14,9 @@ import type { CartReceiptItem } from "../cart-operations.js";
 import type { CartStore } from "../utils/cart-store.js";
 
 import { mutationOutcomeUnknown, validationError } from "../errors.js";
-import { fromApiResponse, safeStorage } from "../utils/result.js";
+import { storage, tryStorage } from "../utils/result.js";
 import { getProps } from "../utils/request-identity.js";
-import { safeResolveLocationId, type ResolvedLocation } from "../utils/resolve-location.js";
-import { toMcpError } from "../utils/mcp-result.js";
+import { resolveLocation, type ResolvedLocation } from "../utils/resolve-location.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { modalityEnum } from "./schemas.js";
 import { storeIdSchema, upcSchema } from "../domain/shopping-schemas.js";
@@ -144,149 +143,151 @@ function cartResultPayload(payload: CartResultPayload) {
  * path (listId and inline items). Every caller claims the same journal
  * operation, so duplicate protection does not depend on the path.
  */
-export async function addLineItemsToCart(
+export function addLineItemsToCart(
   carts: CartStore,
   cartClient: KrogerClients["cartClient"],
   lineItems: LineItem[],
   modality: "PICKUP" | "DELIVERY",
   options: SubmitCartOptions = {},
-): Promise<Result.Result<CartAddStatus, AppError>> {
-  if (
-    lineItems.some(
-      (item) => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 999,
-    )
-  ) {
-    return Result.fail(
-      validationError(
-        "Cart quantities must be whole package counts from 1 to 999. Update the shopping list before adding it.",
-      ),
-    );
-  }
-
-  const cartItems: CartItem[] = lineItems.map((item) => ({
-    upc: item.upc,
-    quantity: item.quantity,
-    modality,
-  }));
-
-  const requestBody: CartItemRequest = { items: cartItems };
-
-  const operationKey = options.receiptListId
-    ? `list:${options.receiptListId}`
-    : `inline:${options.operationId ?? crypto.randomUUID()}`;
-
-  const claim = await safeStorage(
-    () => carts.operations.begin(operationKey, cartItemsFingerprint(cartItems)),
-    "claim cart operation",
-  );
-
-  if (Result.isFailure(claim)) {
-    return Result.fail(claim.failure);
-  }
-
-  if (claim.success.status === "conflict") {
-    return Result.fail(
-      validationError(
-        "This cart operation was already used with different items. Check the Kroger cart before starting a new operation.",
-      ),
-    );
-  }
-
-  if (claim.success.status === "completed") {
-    return Result.succeed("already_added");
-  }
-
-  if (claim.success.status === "pending") {
-    return Result.fail(
-      mutationOutcomeUnknown(
-        "This cart add is pending or its outcome is unknown; do not retry or create a replacement list. Check the Kroger cart first.",
-      ),
-    );
-  }
-
-  const { attempt } = claim.success;
-
-  // A list with no cartable items still claims the operation so a completed or
-  // pending add for this list is reported first. There is no upstream mutation
-  // to make, so release the claim and let the tool report needs_match.
-  if (lineItems.length === 0) {
-    const released = await safeStorage(
-      () => carts.operations.reject(operationKey, attempt),
-      "release empty cart operation",
-    );
-
-    if (Result.isFailure(released)) {
-      return Result.fail(released.failure);
+): Effect.Effect<CartAddStatus, AppError> {
+  const program = Effect.gen(function* () {
+    if (
+      lineItems.some(
+        (item) => !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 999,
+      )
+    ) {
+      return yield* Effect.fail(
+        validationError(
+          "Cart quantities must be whole package counts from 1 to 999. Update the shopping list before adding it.",
+        ),
+      );
     }
 
-    return Result.succeed("needs_match");
-  }
+    const cartItems: CartItem[] = lineItems.map((item) => ({
+      upc: item.upc,
+      quantity: item.quantity,
+      modality,
+    }));
 
-  const addResult = await fromApiResponse(
-    () =>
-      cartClient.PUT("/v1/cart/add", {
-        body: requestBody,
-        headers: { "Content-Type": "application/json" },
-      }),
-    "add items to cart",
-  );
+    const operationKey = options.receiptListId
+      ? `list:${options.receiptListId}`
+      : `inline:${options.operationId ?? crypto.randomUUID()}`;
 
-  if (Result.isFailure(addResult)) {
-    const error = addResult.failure;
+    const claim = yield* tryStorage("claim cart operation", () =>
+      carts.operations.begin(operationKey, cartItemsFingerprint(cartItems)),
+    );
 
-    const rejected =
-      error.type === "AUTH_ERROR" ||
-      (error.type === "API_ERROR" &&
-        error.status !== undefined &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 408);
+    if (claim.status === "conflict") {
+      return yield* Effect.fail(
+        validationError(
+          "This cart operation was already used with different items. Check the Kroger cart before starting a new operation.",
+        ),
+      );
+    }
 
-    if (rejected) {
-      await safeStorage(
-        () => carts.operations.reject(operationKey, attempt),
-        "release rejected cart operation",
-      ).then(
-        Result.mapError((failure) => {
-          console.warn("Cart claim release failed:", failure.message);
+    if (claim.status === "completed") {
+      return "already_added" as const;
+    }
 
-          return failure;
-        }),
+    if (claim.status === "pending") {
+      return yield* Effect.fail(
+        mutationOutcomeUnknown(
+          "This cart add is pending or its outcome is unknown; do not retry or create a replacement list. Check the Kroger cart first.",
+        ),
+      );
+    }
+
+    const { attempt } = claim;
+
+    // A list with no cartable items still claims the operation so a completed or
+    // pending add for this list is reported first. There is no upstream mutation
+    // to make, so release the claim and let the tool report needs_match.
+    if (lineItems.length === 0) {
+      yield* tryStorage("release empty cart operation", () =>
+        carts.operations.reject(operationKey, attempt),
       );
 
-      return Result.fail(error);
+      return "needs_match" as const;
     }
 
-    return Result.fail(
-      mutationOutcomeUnknown(
-        "Kroger may have accepted the cart add, but confirmation was lost. The outcome is ambiguous; do not retry or create a replacement list. Check the Kroger cart first.",
-        error,
+    return yield* submitCartAdd(carts, cartClient, operationKey, attempt, { items: cartItems });
+  });
+
+  // The claim, the add and its receipt run to completion even if this tool call
+  // is cancelled, so the journal never misses a committed write. The Kroger
+  // request keeps its own deadline and the request-scoped abort signal.
+  return Effect.forkDetach(program).pipe(Effect.flatMap(Fiber.join));
+}
+
+function submitCartAdd(
+  carts: CartStore,
+  cartClient: KrogerClients["cartClient"],
+  operationKey: string,
+  attempt: string,
+  requestBody: CartItemRequest,
+): Effect.Effect<CartAddStatus, AppError> {
+  return Effect.gen(function* () {
+    const added = yield* Effect.result(
+      cartClient.PUT(
+        "/v1/cart/add",
+        { body: requestBody, headers: { "Content-Type": "application/json" } },
+        "add items to cart",
       ),
     );
-  }
 
-  const committed = await safeStorage(
-    () => carts.operations.complete(operationKey, attempt),
-    "complete cart operation",
-  );
+    if (Result.isFailure(added)) {
+      const error = added.failure;
 
-  if (Result.isFailure(committed) || !committed.success) {
-    return Result.fail(
-      mutationOutcomeUnknown(
-        "Kroger accepted the cart add, but its retry receipt could not be confirmed; do not retry. Check the Kroger cart first.",
-        Result.isFailure(committed) ? committed.failure : undefined,
-      ),
+      const rejected =
+        error._tag === "AuthError" ||
+        (error._tag === "ApiError" &&
+          error.status !== undefined &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 408);
+
+      if (rejected) {
+        yield* tryStorage("release rejected cart operation", () =>
+          carts.operations.reject(operationKey, attempt),
+        ).pipe(
+          Effect.catch((failure) =>
+            Effect.sync(() => console.warn("Cart claim release failed:", failure.message)),
+          ),
+        );
+
+        return yield* Effect.fail(error);
+      }
+
+      return yield* Effect.fail(
+        mutationOutcomeUnknown(
+          "Kroger may have accepted the cart add, but confirmation was lost. The outcome is ambiguous; do not retry or create a replacement list. Check the Kroger cart first.",
+          error,
+        ),
+      );
+    }
+
+    const committed = yield* Effect.result(
+      tryStorage("complete cart operation", () => carts.operations.complete(operationKey, attempt)),
     );
-  }
 
-  return Result.succeed("added");
+    if (Result.isFailure(committed) || !committed.success) {
+      return yield* Effect.fail(
+        mutationOutcomeUnknown(
+          "Kroger accepted the cart add, but its retry receipt could not be confirmed; do not retry. Check the Kroger cart first.",
+          Result.isFailure(committed) ? committed.failure : undefined,
+        ),
+      );
+    }
+
+    return "added" as const;
+  });
 }
 
 function shoppingStoreLabel(store: ResolvedLocation) {
   return `Shopping store: ${store.locationName ? `${store.locationName} ` : ""}(storeId=${store.locationId})`;
 }
 
-async function handleInlineItemsCart(
+const handleInlineItemsCart = Effect.fnUntraced(function* (
   preferredLocation: PreferredLocationStore,
   carts: CartStore,
   cartClient: KrogerClients["cartClient"],
@@ -295,21 +296,13 @@ async function handleInlineItemsCart(
   modality: "PICKUP" | "DELIVERY",
   operationId?: string,
 ) {
-  const locationResult = await safeResolveLocationId(preferredLocation, storeId);
+  const resolved = yield* resolveLocation(preferredLocation, storeId);
 
-  if (Result.isFailure(locationResult)) {
-    return toMcpError(locationResult.failure);
-  }
-
-  const addResult = await addLineItemsToCart(carts, cartClient, items, modality, {
+  const status = yield* addLineItemsToCart(carts, cartClient, items, modality, {
     operationId,
   });
 
-  if (Result.isFailure(addResult)) {
-    return toMcpError(addResult.failure);
-  }
-
-  if (addResult.success === "already_added") {
+  if (status === "already_added") {
     return {
       content: [
         {
@@ -329,8 +322,6 @@ async function handleInlineItemsCart(
     };
   }
 
-  const resolved = locationResult.success;
-
   return {
     content: [
       {
@@ -348,9 +339,9 @@ async function handleInlineItemsCart(
       actionDetail: `Added ${cartQuantitySummary(items)} to cart for ${modality}`,
     }),
   };
-}
+});
 
-async function handleListIdCart(
+const handleListIdCart = Effect.fnUntraced(function* (
   preferredLocation: PreferredLocationStore,
   shoppingList: ShoppingListStore,
   carts: CartStore,
@@ -359,16 +350,10 @@ async function handleListIdCart(
   storeId: string | undefined,
   requestedModality: "PICKUP" | "DELIVERY" | undefined,
 ) {
-  const listResult = await safeStorage(() => shoppingList.get(listId), "fetch shopping list");
-
-  if (Result.isFailure(listResult)) {
-    return toMcpError(listResult.failure);
-  }
-
-  const list = listResult.success;
+  const list = yield* shoppingList.get(listId).pipe(storage("fetch shopping list"));
 
   if (!list) {
-    return toMcpError(
+    return yield* Effect.fail(
       validationError(
         `No shopping list found for listId "${listId}". Create one with create_shopping_list first.`,
       ),
@@ -382,7 +367,7 @@ async function handleListIdCart(
     ((storeId && storeId !== fulfillment.storeId) ||
       (requestedModality && requestedModality !== fulfillment.modality))
   ) {
-    return toMcpError(
+    return yield* Effect.fail(
       validationError(
         `This meal-plan list was reviewed for store ${fulfillment.storeId} and ${fulfillment.modality}. Use those choices or create and review a new plan.`,
       ),
@@ -400,13 +385,7 @@ async function handleListIdCart(
   const withoutUpc = list.items.filter((item) => !cartableItems.has(item));
 
   if (cartable.length === 0) {
-    const emptyAddResult = await addLineItemsToCart(carts, cartClient, [], modality, {
-      receiptListId: listId,
-    });
-
-    if (Result.isFailure(emptyAddResult)) {
-      return toMcpError(emptyAddResult.failure);
-    }
+    yield* addLineItemsToCart(carts, cartClient, [], modality, { receiptListId: listId });
 
     return {
       content: [
@@ -434,13 +413,7 @@ async function handleListIdCart(
     };
   }
 
-  const locationResult = await safeResolveLocationId(preferredLocation, reviewedStoreId);
-
-  if (Result.isFailure(locationResult)) {
-    return toMcpError(locationResult.failure);
-  }
-
-  const resolved = locationResult.success;
+  const resolved = yield* resolveLocation(preferredLocation, reviewedStoreId);
 
   const lineItems: LineItem[] = cartable.map(({ item, upc }) => ({
     upc,
@@ -448,16 +421,12 @@ async function handleListIdCart(
     productName: item.productName,
   }));
 
-  const addResult = await addLineItemsToCart(carts, cartClient, lineItems, modality, {
+  const status = yield* addLineItemsToCart(carts, cartClient, lineItems, modality, {
     receiptListId: listId,
   });
 
-  if (Result.isFailure(addResult)) {
-    return toMcpError(addResult.failure);
-  }
-
   const snapshot = toCartItemSummarys(lineItems, modality);
-  const alreadyAdded = addResult.success === "already_added";
+  const alreadyAdded = status === "already_added";
 
   const resultParts: string[] = [
     alreadyAdded
@@ -488,7 +457,7 @@ async function handleListIdCart(
         : `Added ${cartQuantitySummary(lineItems)} from list "${list.name}" to cart for ${modality}`,
     }),
   };
-}
+});
 
 export function registerCartTools(
   server: McpRegistration,
@@ -515,30 +484,26 @@ export function registerCartTools(
         yield* getProps;
 
         if (listId) {
-          return yield* Effect.promise(() =>
-            handleListIdCart(
-              preferredLocation,
-              shoppingList,
-              carts,
-              cartClient,
-              listId,
-              storeId,
-              modality,
-            ),
+          return yield* handleListIdCart(
+            preferredLocation,
+            shoppingList,
+            carts,
+            cartClient,
+            listId,
+            storeId,
+            modality,
           );
         }
 
         if (items) {
-          return yield* Effect.promise(() =>
-            handleInlineItemsCart(
-              preferredLocation,
-              carts,
-              cartClient,
-              items,
-              storeId,
-              modality ?? "PICKUP",
-              operationId,
-            ),
+          return yield* handleInlineItemsCart(
+            preferredLocation,
+            carts,
+            cartClient,
+            items,
+            storeId,
+            modality ?? "PICKUP",
+            operationId,
           );
         }
 

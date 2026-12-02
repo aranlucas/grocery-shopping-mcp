@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
-import { batchSelect, batchStatement, runD1Query, type ShoppingDatabase } from "../db/effect-d1.js";
+import { batchSelect, batchStatement, d1Query, type ShoppingDatabase } from "../db/effect-d1.js";
 
 import { mealPlans, shoppingLists } from "../db/schema.js";
 import {
@@ -12,7 +12,7 @@ import {
   type MealPlanChange,
   type MealPlanDraft,
 } from "../domain/meal-plan.js";
-import { AppErrorException, notFoundError, validationError } from "../errors.js";
+import { type AppError, notFoundError, validationError } from "../errors.js";
 import { newListItems } from "../domain/list-edit.js";
 
 function planFromRow(row: typeof mealPlans.$inferSelect): MealPlan {
@@ -29,9 +29,7 @@ function planFromRow(row: typeof mealPlans.$inferSelect): MealPlan {
 
 function requireDraftVersion(plan: MealPlan, expectedVersion: number): void {
   if (plan.status !== "draft") {
-    throw new AppErrorException(
-      validationError("This plan is already prepared. Open its shopping list."),
-    );
+    throw validationError("This plan is already prepared. Open its shopping list.");
   }
 
   if (plan.version !== expectedVersion) {
@@ -39,13 +37,18 @@ function requireDraftVersion(plan: MealPlan, expectedVersion: number): void {
   }
 }
 
-function changedPlan(): AppErrorException {
-  return new AppErrorException(
-    validationError("The meal plan changed. Reload it before reviewing or preparing it again."),
+function changedPlan(): AppError {
+  return validationError(
+    "The meal plan changed. Reload it before reviewing or preparing it again.",
   );
 }
 
 /** Shopper-scoped plans, with optimistic edits and one transactional list preparation. */
+/** Run domain validation inside a store Effect, so its throw is a failure rather than a defect. */
+function attempt<A>(run: () => A) {
+  return Effect.try({ try: run, catch: (cause) => cause });
+}
+
 export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
   const owned = (id: string) => and(eq(mealPlans.id, id), eq(mealPlans.userId, userId));
   const select = (id: string) => db.select().from(mealPlans).where(owned(id));
@@ -55,16 +58,16 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
       const row = yield* select(id).get();
 
       if (!row) {
-        throw new AppErrorException(notFoundError("No meal plan with that ID."));
+        return yield* Effect.fail(notFoundError("No meal plan with that ID."));
       }
 
-      return planFromRow(row);
+      return yield* attempt(() => planFromRow(row));
     });
 
   const create = (input: MealPlanDraft) =>
-    runD1Query(
+    d1Query(
       Effect.gen(function* () {
-        const draft = Schema.decodeUnknownSync(mealPlanDraftSchema)(input);
+        const draft = yield* attempt(() => Schema.decodeUnknownSync(mealPlanDraftSchema)(input));
         const id = `plan_${crypto.randomUUID().replaceAll("-", "")}`;
         const now = new Date().toISOString();
         yield* db
@@ -84,11 +87,11 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
     );
 
   const update = (id: string, expectedVersion: number, change: MealPlanChange) =>
-    runD1Query(
+    d1Query(
       Effect.gen(function* () {
         const current = yield* get(id);
-        requireDraftVersion(current, expectedVersion);
-        const draft = applyMealPlanChange(current, change);
+        yield* attempt(() => requireDraftVersion(current, expectedVersion));
+        const draft = yield* attempt(() => applyMealPlanChange(current, change));
 
         const rows = yield* db
           .update(mealPlans)
@@ -106,15 +109,15 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
         const updated = rows[0];
 
         if (!updated) {
-          throw changedPlan();
+          return yield* Effect.fail(changedPlan());
         }
 
-        return planFromRow(updated);
+        return yield* attempt(() => planFromRow(updated));
       }),
     );
 
   const prepare = (id: string, expectedVersion: number) =>
-    runD1Query(
+    d1Query(
       Effect.gen(function* () {
         const current = yield* get(id);
 
@@ -123,7 +126,7 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
           return current;
         }
 
-        requireDraftVersion(current, expectedVersion);
+        yield* attempt(() => requireDraftVersion(current, expectedVersion));
         const items = newListItems(mealPlanItems(current));
         const listId = items.length ? `list_${crypto.randomUUID().replaceAll("-", "")}` : null;
         const now = new Date().toISOString();
@@ -180,15 +183,15 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
         const result = readPlan.mapRows(rows)[0];
 
         if (result?.status !== "prepared") {
-          throw changedPlan();
+          return yield* Effect.fail(changedPlan());
         }
 
-        return planFromRow(result);
+        return yield* attempt(() => planFromRow(result));
       }),
     );
 
   const list = () =>
-    runD1Query(
+    d1Query(
       db
         .select({
           id: mealPlans.id,
@@ -206,7 +209,7 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
 
   return {
     create,
-    get: (id: string) => runD1Query(get(id)),
+    get: (id: string) => d1Query(get(id)),
     update,
     prepare,
     list,

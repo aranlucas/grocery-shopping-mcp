@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components as ProductComponents } from "@/services/kroger/product.js";
 import type { ProductSearchFn } from "@/services/qfc-weekly-deals.js";
 
-import { AppErrorException, authError } from "@/errors.js";
+import { authError } from "@/errors.js";
 import { getQfcWeeklyDeals } from "@/services/qfc-weekly-deals.js";
 
 type ProductOptions = {
@@ -814,14 +814,14 @@ describe("getQfcWeeklyDeals", () => {
 
       const searchProducts: ProductSearchFn = vi
         .fn<ProductSearchFn>()
-        .mockRejectedValue(new AppErrorException(authError("Kroger authentication expired.")));
+        .mockRejectedValue(authError("Kroger authentication expired."));
 
       await expect(
         getQfcWeeklyDeals({
           locationId: "70500847",
           searchProducts,
         }),
-      ).rejects.toMatchObject({ appError: { type: "AUTH_ERROR" } });
+      ).rejects.toMatchObject({ _tag: "AuthError" });
     });
 
     it("does not treat rejected searches with an undefined reason as empty success", async () => {

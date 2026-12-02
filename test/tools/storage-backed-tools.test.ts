@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { PromisePort } from "@test/promise-ports.js";
 
 import type { ShoppingStore } from "@/utils/shopping-store.js";
 
@@ -71,7 +72,7 @@ describe("storage-backed tools", () => {
   describe("create_shopping_list pantry/deal flags", () => {
     it("flags an item already in the pantry", async () => {
       const storage = makeStorage({
-        pantry: strictFake<ShoppingStore["pantry"]>({
+        pantry: strictFake<PromisePort<ShoppingStore>["pantry"]>({
           getAll: async () => [
             {
               productName: "Milk",
@@ -97,7 +98,7 @@ describe("storage-backed tools", () => {
 
     it("does not flag an item that isn't in the pantry", async () => {
       const storage = makeStorage({
-        pantry: strictFake<ShoppingStore["pantry"]>({
+        pantry: strictFake<PromisePort<ShoppingStore>["pantry"]>({
           getAll: async () => [
             {
               productName: "Bread",

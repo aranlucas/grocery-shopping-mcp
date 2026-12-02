@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import {
   WEEKLY_DEALS_FETCH,
   getCachedWeeklyDealsForFlags,
@@ -18,13 +19,9 @@ import { findDealForItem } from "../utils/deal-match.js";
 
 type PantryReader = Pick<PantryStore, "getAll">;
 
-/** Best-effort pantry fetch: any storage error yields an empty list, never a throw. */
-export async function getPantryForFlags(pantry: PantryReader): Promise<PantryItem[]> {
-  try {
-    return await pantry.getAll();
-  } catch {
-    return [];
-  }
+/** Best-effort pantry fetch: any storage failure or defect yields an empty list. */
+export function getPantryForFlags(pantry: PantryReader): Effect.Effect<PantryItem[]> {
+  return pantry.getAll().pipe(Effect.catchCause(() => Effect.succeed([])));
 }
 
 /**
@@ -34,20 +31,17 @@ export async function getPantryForFlags(pantry: PantryReader): Promise<PantryIte
  * (no flags, no failure) when the cache is cold, past its stale grace
  * window, or corrupted.
  */
-export async function getDealsForFlags(
+export function getDealsForFlags(
   weeklyDealsCache: WeeklyDealsCache,
   locationId: string | undefined,
-): Promise<Deal[]> {
-  try {
-    const cached = await getCachedWeeklyDealsForFlags(weeklyDealsCache, {
-      locationId,
-      ...WEEKLY_DEALS_FETCH,
-    });
-
-    return cached?.deals ?? [];
-  } catch {
-    return [];
-  }
+): Effect.Effect<Deal[]> {
+  return getCachedWeeklyDealsForFlags(weeklyDealsCache, {
+    locationId,
+    ...WEEKLY_DEALS_FETCH,
+  }).pipe(
+    Effect.map((cached) => cached?.deals ?? []),
+    Effect.catchCause(() => Effect.succeed([])),
+  );
 }
 
 export function pantryFlagLabel(requestedName: string, pantry: PantryItem[]): string | undefined {

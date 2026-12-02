@@ -8,7 +8,7 @@ import type {
   QfcDealsApiResponse,
 } from "./weekly-deals/schema.js";
 
-import { AppErrorException } from "../errors.js";
+import { isAppError } from "../errors.js";
 import { fetchWebResponse } from "../utils/fetch.js";
 import { safeJsonParse } from "../utils/json.js";
 import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
@@ -354,7 +354,7 @@ async function fetchDealsBySearchApi(params: SearchDealsParams): Promise<SearchD
   if (failures.length === results.length) {
     const firstFailure = failures[0];
 
-    if (firstFailure instanceof AppErrorException) {
+    if (isAppError(firstFailure)) {
       throw firstFailure;
     }
 
@@ -846,11 +846,8 @@ export async function getQfcWeeklyDeals(
         }),
       );
 
-      if (error instanceof AppErrorException) {
-        throw new AppErrorException({
-          ...error.appError,
-          message: error.appError.message,
-        });
+      if (isAppError(error)) {
+        throw error;
       }
 
       throw new Error(

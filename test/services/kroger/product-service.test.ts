@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Effect, Result } from "effect";
 import { productClientWith, type ProductRequest } from "@test/kroger-clients.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -37,7 +37,7 @@ describe("ProductService.getProduct", () => {
 
     const service = new ProductService(stubProductClient(get));
 
-    const result = await service.getProduct("0001111041700");
+    const result = await Effect.runPromise(Effect.result(service.getProduct("0001111041700")));
 
     expect(Result.isSuccess(result)).toBe(true);
     expect(Result.getOrThrow(result)).toEqual(product);
@@ -57,7 +57,7 @@ describe("ProductService.getProduct", () => {
 
     const service = new ProductService(stubProductClient(get));
 
-    await service.getProduct("0001111041700", "70500847");
+    await Effect.runPromise(Effect.result(service.getProduct("0001111041700", "70500847")));
 
     expect(capturedQuery?.["filter.locationId"]).toBe("70500847");
   });
@@ -70,10 +70,10 @@ describe("ProductService.getProduct", () => {
 
     const service = new ProductService(stubProductClient(get));
 
-    const result = await service.getProduct("0009999999999");
+    const result = await Effect.runPromise(Effect.result(service.getProduct("0009999999999")));
 
     expect(Result.isFailure<unknown, AppError>(result)).toBe(true);
-    expect(Result.getOrThrow(Result.flip(result)).type).toBe("NOT_FOUND");
+    expect(Result.getOrThrow(Result.flip(result))._tag).toBe("NotFoundError");
     expect(Result.getOrThrow(Result.flip(result)).message).toContain("0009999999999");
   });
 
@@ -85,10 +85,10 @@ describe("ProductService.getProduct", () => {
 
     const service = new ProductService(stubProductClient(get));
 
-    const result = await service.getProduct("0001111041700");
+    const result = await Effect.runPromise(Effect.result(service.getProduct("0001111041700")));
 
     expect(Result.isFailure<unknown, AppError>(result)).toBe(true);
-    expect(Result.getOrThrow(Result.flip(result)).type).toBe("API_ERROR");
+    expect(Result.getOrThrow(Result.flip(result))._tag).toBe("ApiError");
   });
 });
 
@@ -103,19 +103,25 @@ describe("ProductService catalog budget", () => {
 
     const upcs = Array.from({ length: 41 }, (_, index) => String(index).padStart(13, "0"));
 
-    const exact = await service.resolveProducts(upcs, { limitPerTerm: 5 });
-
-    const text = await service.resolveProducts(
-      Array.from({ length: 11 }, (_, index) => `item ${index}`),
-      { limitPerTerm: 5 },
+    const exact = await Effect.runPromise(
+      Effect.result(service.resolveProducts(upcs, { limitPerTerm: 5 })),
     );
 
-    const names = await service.enrichProductNames(upcs);
+    const text = await Effect.runPromise(
+      Effect.result(
+        service.resolveProducts(
+          Array.from({ length: 11 }, (_, index) => `item ${index}`),
+          { limitPerTerm: 5 },
+        ),
+      ),
+    );
+
+    const names = await Effect.runPromise(Effect.result(service.enrichProductNames(upcs)));
 
     for (const result of [exact, text, names]) {
       expect(Result.isFailure<unknown, AppError>(result)).toBe(true);
-      expect(Result.getOrThrow(Result.flip<unknown, AppError>(result)).type).toBe(
-        "VALIDATION_ERROR",
+      expect(Result.getOrThrow(Result.flip<unknown, AppError>(result))._tag).toBe(
+        "ValidationError",
       );
     }
 
@@ -139,19 +145,24 @@ describe("ProductService catalog budget", () => {
     const service = new ProductService(stubProductClient(get));
     const progress: Array<SearchProgress> = [];
 
-    const resolved = await service.resolveProducts(
-      [" bread ", "1111041700", "failure", "0001111041700", "bread"],
-      { locationId: "70500847", limitPerTerm: 3 },
-      (completed, total) => {
-        progress.push([completed, total]);
-      },
+    const resolved = await Effect.runPromise(
+      Effect.result(
+        service.resolveProducts(
+          [" bread ", "1111041700", "failure", "0001111041700", "bread"],
+          { locationId: "70500847", limitPerTerm: 3 },
+          (completed, total) =>
+            Effect.sync(() => {
+              progress.push([completed, total]);
+            }),
+        ),
+      ),
     );
 
     expect(Result.getOrThrow(resolved)).toMatchObject({
       results: [
         { term: "bread", status: "success", products: [] },
         { term: "0001111041700", status: "success", products: [makeProduct()] },
-        { term: "failure", status: "failed", error: { type: "AUTH_ERROR" } },
+        { term: "failure", status: "failed", error: { _tag: "AuthError" } },
       ],
       exactUpcs: new Set(["0001111041700"]),
     });
@@ -196,7 +207,9 @@ describe("ProductService catalog budget", () => {
       ...Array.from({ length: 10 }, (_, index) => `item ${index}`),
     ];
 
-    const result = await service.resolveProducts(terms, { limitPerTerm: 5 });
+    const result = await Effect.runPromise(
+      Effect.result(service.resolveProducts(terms, { limitPerTerm: 5 })),
+    );
 
     expect(Result.getOrThrow(result).results).toHaveLength(40);
     expect(get).toHaveBeenCalledTimes(40);
@@ -237,7 +250,7 @@ describe("ProductService catalog budget", () => {
       ...Array.from({ length: 38 }, (_, index) => String(index + 2)),
     ];
 
-    const result = await service.enrichProductNames(upcs);
+    const result = await Effect.runPromise(Effect.result(service.enrichProductNames(upcs)));
 
     expect(Result.getOrThrow(result)).toEqual([
       null,
@@ -262,12 +275,16 @@ describe("ProductService catalog budget", () => {
       }),
     );
 
-    const result = await service.resolveProducts(["0000000000001", "0001111041700"], {
-      limitPerTerm: 5,
-    });
+    const result = await Effect.runPromise(
+      Effect.result(
+        service.resolveProducts(["0000000000001", "0001111041700"], {
+          limitPerTerm: 5,
+        }),
+      ),
+    );
 
     expect(Result.getOrThrow(result).results).toMatchObject([
-      { status: "failed", error: { type: "NETWORK_ERROR" } },
+      { status: "failed", error: { _tag: "NetworkError" } },
       { status: "success", products: [makeProduct()] },
     ]);
   });

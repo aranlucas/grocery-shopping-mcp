@@ -1,6 +1,5 @@
 import { Effect, Result, Schema } from "effect";
-import { withRequestDeadline } from "../../utils/request-timeout.js";
-import { fetchWebResponse, fetchWithReadRetry } from "../../utils/fetch.js";
+import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
 import type { KvLike } from "../../utils/kv.js";
 import type { operations as CartOperations, paths as CartPaths } from "./cart.js";
@@ -8,59 +7,45 @@ import type { paths as IdentityPaths } from "./identity.js";
 import type { paths as LocationPaths } from "./location.js";
 import type { paths as ProductPaths } from "./product.js";
 
+import {
+  type AppError,
+  apiError,
+  authError,
+  invalidResponseError,
+  isAppError,
+  networkError,
+} from "../../errors.js";
+import { abortWith, provideFetch, withReadRetry, type WebFetch } from "../../utils/fetch.js";
 import { safeJsonParse, safeJsonParseWithSchema } from "../../utils/json.js";
-import { safeStorage } from "../../utils/result.js";
+import { REQUEST_TIMEOUT_MS } from "../../utils/request-timeout.js";
 
 export interface KrogerTokenInfo {
   accessToken: string;
   tokenExpiresAt: number;
 }
 
-export class KrogerTokenExpiredError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "KrogerTokenExpiredError";
-  }
-}
-
 const REAUTH_MSG = "Please sign in to your MCP client again to reconnect Kroger.";
 
-type KrogerRequest = { request: Request };
-
-type KrogerResponse = KrogerRequest & { response: Response };
-
 /**
- * Middleware that adds Kroger Bearer tokens to requests.
- * Auth's per-user broker serializes token reads and refreshes before returning credentials.
- * Shopping API calls only use the access token obtained for the current request.
+ * The bearer token for this request. Auth's per-user broker serializes token
+ * reads and refreshes before returning credentials, so shopping API calls only
+ * use the access token obtained for the current request.
  */
-export function createKrogerAuthMiddleware(getTokenInfo: () => KrogerTokenInfo | null) {
-  return {
-    async onRequest(this: void, { request }: KrogerRequest): Promise<Request> {
-      const tokenInfo = getTokenInfo();
+export function krogerBearerToken(getTokenInfo: () => KrogerTokenInfo | null) {
+  return Effect.suspend(() => {
+    const tokenInfo = getTokenInfo();
 
-      if (!tokenInfo) {
-        throw new KrogerTokenExpiredError(`No Kroger token available. ${REAUTH_MSG}`);
-      }
+    if (!tokenInfo) {
+      return Effect.fail(authError(`No Kroger token available. ${REAUTH_MSG}`));
+    }
 
-      // Allow one minute of clock skew.
-      if (Date.now() - 60_000 >= tokenInfo.tokenExpiresAt) {
-        throw new KrogerTokenExpiredError(`Kroger access token has expired. ${REAUTH_MSG}`);
-      }
+    // Allow one minute of clock skew.
+    if (Date.now() - 60_000 >= tokenInfo.tokenExpiresAt) {
+      return Effect.fail(authError(`Kroger access token has expired. ${REAUTH_MSG}`));
+    }
 
-      request.headers.set("Authorization", `Bearer ${tokenInfo.accessToken}`);
-
-      return request;
-    },
-
-    async onResponse(this: void, { response }: KrogerResponse) {
-      if (response.status === 401) {
-        throw new KrogerTokenExpiredError(`Kroger rejected the access token. ${REAUTH_MSG}`);
-      }
-
-      return response;
-    },
-  };
+    return Effect.succeed(tokenInfo.accessToken);
+  });
 }
 
 const KROGER_CACHE_TTL_SECONDS = 600;
@@ -83,9 +68,14 @@ function krogerCacheKeyFor(url: string): string {
 /** Defers background work past the response, like `ExecutionContext.waitUntil`. */
 export type WaitUntil = (promise: Promise<unknown>) => void;
 
+type CacheRequest = Pick<Request, "method" | "url">;
+
+type CacheLookup = { request: CacheRequest };
+
+type CachedExchange = CacheLookup & { response: Response };
+
 /**
- * Generic KV-cache middleware for Kroger GET responses, structured like
- * `createKrogerAuthMiddleware`. Only GET requests are ever read from or
+ * KV cache for Kroger GET responses. Only GET requests are ever read from or
  * written to cache; only 2xx responses are cached. KV read/write failures
  * are non-fatal — a read failure falls through to a live request, a write
  * failure is logged and swallowed. With `waitUntil`, the write runs after the
@@ -97,64 +87,60 @@ export function createKrogerCacheMiddleware(
   waitUntil?: WaitUntil,
 ) {
   return {
-    async onRequest(this: void, { request }: KrogerRequest): Promise<Response | undefined> {
+    onRequest(this: void, { request }: CacheLookup): Effect.Effect<Response | null> {
       if (!kv || request.method !== "GET") {
-        return undefined;
+        return Effect.succeed(null);
       }
 
       const key = krogerCacheKeyFor(request.url);
 
-      const cacheResult = await safeStorage(() => kv.get(key), "read Kroger response cache");
+      return Effect.tryPromise(() => kv.get(key)).pipe(
+        Effect.map((raw) => {
+          if (!raw) {
+            return null;
+          }
 
-      const raw = Result.isSuccess(cacheResult) ? cacheResult.success : null;
+          const entry = safeJsonParseWithSchema(raw, krogerCacheEntrySchema);
 
-      if (!raw) {
-        return undefined;
-      }
+          if (Result.isFailure(entry)) {
+            return null;
+          }
 
-      const parseResult = safeJsonParseWithSchema(raw, krogerCacheEntrySchema);
-
-      const entry: KrogerCacheEntry | null = Result.isSuccess(parseResult)
-        ? parseResult.success
-        : null;
-
-      if (!entry) {
-        return undefined;
-      }
-
-      return new Response(entry.body, {
-        status: entry.status,
-        headers: { "content-type": "application/json" },
-      });
+          return new Response(entry.success.body, {
+            status: entry.success.status,
+            headers: { "content-type": "application/json" },
+          });
+        }),
+        Effect.orElseSucceed(() => null),
+      );
     },
 
-    async onResponse(this: void, { request, response }: KrogerResponse) {
+    onResponse(this: void, { request, response }: CachedExchange) {
       if (!kv || request.method !== "GET" || !response.ok) {
-        return;
+        return Effect.void;
       }
 
       const key = krogerCacheKeyFor(request.url);
       const copy = response.clone();
       const { status } = response;
 
-      const write = safeStorage(async () => {
+      const write = Effect.tryPromise(async () => {
         const entry: KrogerCacheEntry = { status, body: await copy.text() };
-        await kv.put(key, JSON.stringify(entry), {
-          expirationTtl: ttlSeconds,
-        });
-      }, "write Kroger response cache").then(
-        Result.mapError((error) => {
-          console.warn("Kroger response cache write failed (non-fatal):", error.message);
 
-          return error;
-        }),
+        await kv.put(key, JSON.stringify(entry), { expirationTtl: ttlSeconds });
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() =>
+            console.warn("Kroger response cache write failed (non-fatal):", error.cause),
+          ),
+        ),
       );
 
       if (waitUntil) {
-        waitUntil(Promise.resolve(write));
-      } else {
-        await write;
+        return Effect.sync(() => waitUntil(Effect.runPromise(write)));
       }
+
+      return write;
     },
   };
 }
@@ -177,7 +163,6 @@ type AddBody = NonNullable<
 
 export type KrogerReadOptions<P extends ReadPath> = {
   params: ReadOperation<P>["parameters"];
-  signal?: AbortSignal;
 };
 
 type RequestOptions = {
@@ -186,18 +171,51 @@ type RequestOptions = {
     path?: Record<string, string>;
   };
   body?: AddBody;
-  headers?: HeadersInit;
-  signal?: AbortSignal;
+  headers?: Record<string, string>;
 };
-
-type ApiResponse<T> = { data?: T; error?: unknown; response: Response };
 
 type KrogerClientOptions = {
   baseUrl?: string;
-  fetch?: (request: Request) => Promise<Response>;
+  fetch?: WebFetch;
   timeoutMs?: number;
 };
 
+type KrogerReply = { status: number; text: string };
+
+/** Map a Kroger reply to its JSON payload, or to the typed failure the model should see. */
+function decodeReply<T>(
+  { status, text }: KrogerReply,
+  operation: string,
+): Effect.Effect<T, AppError> {
+  const ok = status >= 200 && status < 300;
+
+  if (!ok) {
+    const detail = text ? Result.getOrElse(safeJsonParse(text), () => text) : undefined;
+
+    return Effect.fail(apiError(`Failed to ${operation}`, detail, status));
+  }
+
+  if (!text) {
+    // SAFETY: The generated SDK includes undefined in T for no-content endpoints.
+    return Effect.succeed(undefined as T);
+  }
+
+  return Effect.try({
+    // SAFETY: The selected Kroger OpenAPI operation defines the expected JSON response.
+    try: () => JSON.parse(text) as T,
+    catch: (cause) =>
+      invalidResponseError(`${operation}: upstream returned malformed JSON.`, cause),
+  });
+}
+
+/**
+ * Kroger API clients. Each call names its operation for model-facing errors and
+ * returns the typed payload, failing with an `AppError`:
+ * - `AuthError` for a missing, expired or rejected token;
+ * - `ApiError` for a non-2xx reply, with the provider body as `detail`;
+ * - `InvalidResponseError` for malformed JSON;
+ * - `NetworkError` for transport failures, the request deadline and caller cancellation.
+ */
 export function createKrogerClients(
   getTokenInfo: () => KrogerTokenInfo | null,
   kv: KvLike | null = null,
@@ -205,16 +223,16 @@ export function createKrogerClients(
   waitUntil?: WaitUntil,
   options: KrogerClientOptions = {},
 ) {
-  const auth = createKrogerAuthMiddleware(getTokenInfo);
   const cache = createKrogerCacheMiddleware(kv, KROGER_CACHE_TTL_SECONDS, waitUntil);
-  const transport = options.fetch ?? fetchWithReadRetry;
+  const timeout = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
   const request = <T>(
     method: "GET" | "PUT",
     path: string,
     args: RequestOptions,
+    operation: string,
     cacheable: boolean,
-  ) => {
+  ): Effect.Effect<T, AppError> => {
     const url = new URL(
       path.replaceAll(/\{([^}]+)\}/g, (_, key: string) =>
         encodeURIComponent(args.params?.path?.[key] ?? ""),
@@ -228,78 +246,78 @@ export function createKrogerClients(
       }
     }
 
-    const headers = new Headers(args.headers);
-    const body = args.body === undefined ? undefined : JSON.stringify(args.body);
+    const cacheKey = { method, url: url.href };
 
-    if (body !== undefined && !headers.has("content-type")) {
-      headers.set("content-type", "application/json");
-    }
+    const live = (token: string) =>
+      Effect.gen(function* () {
+        const client = withReadRetry(yield* HttpClient.HttpClient);
 
-    const outgoing = withRequestDeadline(
-      new Request(
-        url,
-        method === "PUT"
-          ? { method, headers, body, signal: args.signal }
-          : { method, headers, signal: args.signal },
-      ),
-      signal,
-      options.timeoutMs,
-    );
-
-    const execute = Effect.gen(function* () {
-      const authorized = yield* Effect.promise(() => auth.onRequest({ request: outgoing }));
-
-      const cached = cacheable
-        ? yield* Effect.promise(() => cache.onRequest({ request: authorized }))
-        : undefined;
-
-      let webResponse = cached;
-
-      if (!webResponse) {
-        const liveResponse = yield* fetchWebResponse(authorized, transport);
-        webResponse = liveResponse;
-
-        yield* Effect.promise(() =>
-          auth.onResponse({ request: authorized, response: liveResponse }),
+        let outgoing = HttpClientRequest.make(method)(url).pipe(
+          HttpClientRequest.setHeaders(args.headers ?? {}),
+          HttpClientRequest.bearerToken(token),
         );
 
-        if (cacheable) {
-          yield* Effect.promise(() =>
-            cache.onResponse({ request: authorized, response: liveResponse }),
-          );
+        if (args.body !== undefined) {
+          outgoing = HttpClientRequest.bodyJsonUnsafe(outgoing, args.body);
         }
-      }
 
-      const text =
-        webResponse.status === 204 ? "" : yield* Effect.promise(() => webResponse.text());
+        const response = yield* client.execute(outgoing);
 
-      if (!text) {
-        return { response: webResponse } satisfies ApiResponse<T>;
-      }
+        if (response.status === 401) {
+          return yield* Effect.fail(authError(`Kroger rejected the access token. ${REAUTH_MSG}`));
+        }
 
-      if (!webResponse.ok) {
-        const parsed = safeJsonParse(text);
+        const text = response.status === 204 ? "" : yield* response.text;
 
-        return { response: webResponse, error: Result.getOrElse(parsed, () => text) };
-      }
+        if (cacheable) {
+          yield* cache.onResponse({
+            request: cacheKey,
+            response: new Response(text, { status: response.status }),
+          });
+        }
 
-      // SAFETY: The selected Kroger OpenAPI operation defines the expected JSON response.
-      return { response: webResponse, data: JSON.parse(text) as T };
+        return { status: response.status, text } satisfies KrogerReply;
+      }).pipe(
+        Effect.timeout(timeout),
+        abortWith(signal),
+        Effect.mapError((error) => {
+          const cause = HttpClientError.isHttpClientError(error)
+            ? (error.reason.cause ?? error)
+            : error;
+
+          // A typed failure from the transport keeps its recovery contract.
+          return isAppError(cause)
+            ? cause
+            : networkError(`Could not reach Kroger to ${operation}. Retry shortly.`, cause);
+        }),
+        provideFetch(options.fetch),
+      );
+
+    return Effect.gen(function* () {
+      const token = yield* krogerBearerToken(getTokenInfo);
+      const cached = cacheable ? yield* cache.onRequest({ request: cacheKey }) : null;
+
+      const reply = cached
+        ? { status: cached.status, text: yield* Effect.promise(() => cached.text()) }
+        : yield* live(token);
+
+      return yield* decodeReply<T>(reply, operation);
     });
-
-    return Effect.runPromise(execute);
   };
 
   const read =
     <Allowed extends ReadPath>(cacheable: boolean) =>
-    <P extends Allowed>(path: P, args: KrogerReadOptions<NoInfer<P>>) =>
-      request<Payload<P>>("GET", path, args, cacheable);
+    <P extends Allowed>(path: P, args: KrogerReadOptions<NoInfer<P>>, operation: string) =>
+      request<Payload<P>>("GET", path, args, operation, cacheable);
 
   return {
     cartClient: {
       GET: read<"/v1/carts/{id}">(false),
-      PUT: (path: "/v1/cart/add", args: Pick<RequestOptions, "body" | "headers" | "signal">) =>
-        request<undefined>("PUT", path, args, false),
+      PUT: (
+        path: "/v1/cart/add",
+        args: Pick<RequestOptions, "body" | "headers">,
+        operation: string,
+      ) => request<undefined>("PUT", path, args, operation, false),
     },
     identityClient: { GET: read<"/v1/identity/profile">(false) },
     locationClient: { GET: read<"/v1/locations" | "/v1/locations/{locationId}">(true) },

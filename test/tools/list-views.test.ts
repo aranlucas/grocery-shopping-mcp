@@ -91,7 +91,7 @@ describe("app-backed shopping list tools", () => {
 
   it("applies every partial pantry removal for duplicate names", async () => {
     const fixture = setup();
-    await fixture.pantry.add({ productName: "Eggs", quantity: 12, addedAt: "2026-11-06" });
+    await fixture.storage.pantry.add({ productName: "Eggs", quantity: 12, addedAt: "2026-11-06" });
 
     const result = await getCapturedHandler("update_inventory")({
       pantry: {
@@ -103,7 +103,9 @@ describe("app-backed shopping list tools", () => {
     });
 
     expect(result.isError).toBe(false);
-    expect(await fixture.pantry.getAll()).toMatchObject([{ productName: "Eggs", quantity: 7 }]);
+    expect(await fixture.storage.pantry.getAll()).toMatchObject([
+      { productName: "Eggs", quantity: 7 },
+    ]);
   });
 
   it("returns choices for duplicate exact list names", async () => {

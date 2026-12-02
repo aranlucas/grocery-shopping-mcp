@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { productClientWith } from "@test/kroger-clients.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -45,9 +46,11 @@ describe("searchProductsForTerms", () => {
       };
     });
 
-    const results = await searchProductsForTerms(productClient(get), requests, {
-      limitPerTerm: 5,
-    });
+    const results = await Effect.runPromise(
+      searchProductsForTerms(productClient(get), requests, {
+        limitPerTerm: 5,
+      }),
+    );
 
     expect(results).toEqual([
       {
@@ -61,7 +64,7 @@ describe("searchProductsForTerms", () => {
         term: "unobtainium",
         status: "failed",
         // SAFETY: Vitest consumes this asymmetric matcher; unknown avoids leaking its any return into the expected payload.
-        error: expect.objectContaining({ type: "API_ERROR" }) as unknown,
+        error: expect.objectContaining({ _tag: "ApiError" }) as unknown,
       },
     ]);
     expect(results[0]).not.toHaveProperty("count");
@@ -76,13 +79,16 @@ describe("searchProductsForTerms", () => {
 
     const progress: Array<SearchProgress> = [];
 
-    await searchProductsForTerms(
-      productClient(get),
-      requests,
-      { limitPerTerm: 3, locationId: "70500847" },
-      (completed, total) => {
-        progress.push([completed, total]);
-      },
+    await Effect.runPromise(
+      searchProductsForTerms(
+        productClient(get),
+        requests,
+        { limitPerTerm: 3, locationId: "70500847" },
+        (completed, total) =>
+          Effect.sync(() => {
+            progress.push([completed, total]);
+          }),
+      ),
     );
 
     expect(get).toHaveBeenCalledTimes(2);
@@ -104,22 +110,24 @@ describe("searchProductsForTerms", () => {
       response: new Response(null, { status: 200 }),
     }));
 
-    const results = await searchProductsForTerms(
-      productClient(get),
-      [
-        { requestId: "a", term: "ox" },
-        {
-          requestId: "b",
-          term: "one two three four five six seven eight nine ten",
-        },
-      ],
-      { limitPerTerm: 5 },
+    const results = await Effect.runPromise(
+      searchProductsForTerms(
+        productClient(get),
+        [
+          { requestId: "a", term: "ox" },
+          {
+            requestId: "b",
+            term: "one two three four five six seven eight nine ten",
+          },
+        ],
+        { limitPerTerm: 5 },
+      ),
     );
 
     expect(results[0]).toMatchObject({
       status: "failed",
       // SAFETY: Vitest consumes this asymmetric matcher; unknown avoids leaking its any return into the expected payload.
-      error: expect.objectContaining({ type: "VALIDATION_ERROR" }) as unknown,
+      error: expect.objectContaining({ _tag: "ValidationError" }) as unknown,
     });
     expect(results[1]).toMatchObject({ status: "success" });
     expect(get).toHaveBeenCalledTimes(1);
@@ -141,14 +149,16 @@ describe("text search workload budget", () => {
       term: `item ${index}`,
     }));
 
-    const results = await searchProductsForTerms(productClient(get), input, {
-      limitPerTerm: 5,
-    });
+    const results = await Effect.runPromise(
+      searchProductsForTerms(productClient(get), input, {
+        limitPerTerm: 5,
+      }),
+    );
 
     expect(results).toHaveLength(11);
     expect(
       results.every(
-        (result) => result.status === "failed" && result.error.type === "VALIDATION_ERROR",
+        (result) => result.status === "failed" && result.error._tag === "ValidationError",
       ),
     ).toBe(true);
     expect(get).not.toHaveBeenCalled();
@@ -177,9 +187,11 @@ describe("text search workload budget", () => {
       term: `item ${index}`,
     }));
 
-    const results = await searchProductsForTerms(productClient(get), input, {
-      limitPerTerm: 20,
-    });
+    const results = await Effect.runPromise(
+      searchProductsForTerms(productClient(get), input, {
+        limitPerTerm: 20,
+      }),
+    );
 
     expect(results.map((result) => result.requestId)).toEqual(
       input.map((request) => request.requestId),

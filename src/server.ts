@@ -143,7 +143,7 @@ const authorize = Effect.fnUntraced(function* (env: AppEnv, request: Request) {
     return challengeResponse(createInsufficientScopeError([MCP_SCOPE]), resource, request);
   }
 
-  const token = yield* Effect.promise(() => krogerToken(env, identity.props.subject));
+  const token = yield* Effect.tryPromise(() => krogerToken(env, identity.props.subject));
 
   if (!token) {
     return invalidToken(resource, request, RECONNECT_KROGER);

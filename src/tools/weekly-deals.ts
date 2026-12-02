@@ -13,7 +13,6 @@ import {
 } from "../services/weekly-deals/format.js";
 import { DEAL_CATEGORIES, classifyDealCategory } from "../utils/deal-category.js";
 import { formatWeeklyDealsMarkdown } from "../utils/format-response.js";
-import { fromResult } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
 
@@ -67,13 +66,11 @@ export function registerWeeklyDealsTools(
       Effect.gen(function* () {
         // Always load the shared cache entry (item flags and meal planning read
         // it too); `limit` only trims what is shown.
-        const { data, cacheState } = yield* fromResult(() =>
-          loadWeeklyDeals({
-            storeId,
-            ...WEEKLY_DEALS_FETCH,
-            signal: requestContext.signal,
-          }),
-        );
+        const { data, cacheState } = yield* loadWeeklyDeals({
+          storeId,
+          ...WEEKLY_DEALS_FETCH,
+          signal: requestContext.signal,
+        });
 
         return formatWeeklyDealsToolResponse(data, cacheState, {
           limit,

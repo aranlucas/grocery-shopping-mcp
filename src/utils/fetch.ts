@@ -1,43 +1,86 @@
-import { Effect, Option } from "effect";
+import { Duration, Effect, Option } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-type WebFetch = (request: Request) => Promise<Response>;
+export type WebFetch = (request: Request) => Promise<Response>;
 
-/** Run a Web Request through Effect HTTP while honoring both the fiber and caller signals. */
-export function fetchWebResponse(
-  request: Request,
-  transport: WebFetch = (outgoing) => fetch(outgoing),
-) {
-  const fetcher: typeof globalThis.fetch = (input, init) => {
-    const outgoing = new Request(input, init);
-    const signal = AbortSignal.any([request.signal, outgoing.signal]);
+const TRANSIENT_READ_STATUSES = new Set([502, 503, 504]);
 
-    return transport(new Request(outgoing, { signal }));
+const READ_RETRY_DELAY = Duration.millis(200);
+
+/** Run an Effect HTTP program over a Web fetch, resolved at call time so test stubs apply. */
+export function provideFetch(transport: WebFetch = (outgoing) => fetch(outgoing)) {
+  return <A, E, R>(
+    program: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, Exclude<R, HttpClient.HttpClient>> =>
+    program.pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, (input, init) =>
+        transport(new Request(input, init)),
+      ),
+    );
+}
+
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+
+  return reason instanceof Error ? reason : new Error(String(reason), { cause: reason });
+}
+
+/**
+ * Fail with the signal's reason when it aborts. Interrupting the program aborts
+ * any in-flight fetch, and a pending retry delay never starts another attempt.
+ */
+export function abortWith(signal: AbortSignal | undefined) {
+  return <A, E, R>(program: Effect.Effect<A, E, R>): Effect.Effect<A, E | Error, R> => {
+    if (!signal) {
+      return program;
+    }
+
+    const aborted = Effect.callback<never, Error>((resume) => {
+      const onAbort = () => resume(Effect.fail(abortReason(signal)));
+
+      if (signal.aborted) {
+        onAbort();
+
+        return;
+      }
+
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+    });
+
+    return Effect.raceFirst(program, aborted);
   };
+}
 
-  return HttpClient.execute(HttpClientRequest.fromWeb(request)).pipe(
-    Effect.map((response) => Option.getOrThrow(HttpClientResponse.toWeb(response))),
-    Effect.mapError((error) => error.reason.cause ?? error),
-    Effect.provide(FetchHttpClient.layer),
-    Effect.provideService(FetchHttpClient.Fetch, fetcher),
+/**
+ * Retry one transient GET failure (502/503/504). Mutations are never repeated,
+ * and an explicit Retry-After policy is left to the caller.
+ */
+export function withReadRetry<E, R>(
+  client: HttpClient.HttpClient.With<E, R>,
+): HttpClient.HttpClient.With<E, R> {
+  return HttpClient.transform(client, (attempt, request) =>
+    Effect.flatMap(attempt, (response) =>
+      request.method === "GET" &&
+      TRANSIENT_READ_STATUSES.has(response.status) &&
+      response.headers["retry-after"] === undefined
+        ? Effect.ignore(response.arrayBuffer).pipe(
+            Effect.andThen(Effect.sleep(READ_RETRY_DELAY)),
+            Effect.andThen(attempt),
+          )
+        : Effect.succeed(response),
+    ),
   );
 }
 
-/** Retry one transient GET failure within the original request deadline. */
-export async function fetchWithReadRetry(request: Request): Promise<Response> {
-  const response = await fetch(request);
-
-  // Leave explicit Retry-After policies to the caller; never repeat mutations.
-  if (
-    request.method !== "GET" ||
-    ![502, 503, 504].includes(response.status) ||
-    response.headers.has("retry-after")
-  ) {
-    return response;
-  }
-
-  await response.body?.cancel();
-  await scheduler.wait(200, { signal: request.signal });
-
-  return fetch(request);
+/** Run a Web Request through Effect HTTP while honoring the request's signal. */
+export function fetchWebResponse(request: Request, transport?: WebFetch) {
+  return HttpClient.execute(HttpClientRequest.fromWeb(request)).pipe(
+    Effect.map((response) => Option.getOrThrow(HttpClientResponse.toWeb(response))),
+    Effect.mapError((error) => error.reason.cause ?? error),
+    abortWith(request.signal),
+    provideFetch(transport),
+  );
 }

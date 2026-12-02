@@ -16,8 +16,9 @@ import type { components as ProductComponents } from "@/services/kroger/product.
 
 import type { PreferredLocation } from "@/domain/shopping.js";
 import type { PreferredLocationStore } from "@/utils/shopping-store.js";
+import { fromPromises } from "@test/promise-ports.js";
 
-import { AppErrorException, apiError, authError } from "@/errors.js";
+import { apiError, authError } from "@/errors.js";
 import { ProductService } from "@/services/kroger/product-service.js";
 import { registerProductTools } from "@/tools/product.js";
 import { logProductSearchError } from "@/services/kroger/search.js";
@@ -78,11 +79,11 @@ type ProductGetFn = (
 function makeStorage(preferredLocation?: PreferredLocation): PreferredLocationStore {
   const stored = preferredLocation ?? null;
 
-  return {
+  return fromPromises<PreferredLocationStore>({
     set: async () => {},
     get: async () => stored,
     delete: async () => {},
-  };
+  });
 }
 
 function makeContext(productGet: ProductGetFn, preferredLocation?: PreferredLocationStore) {
@@ -393,7 +394,7 @@ describe("search_products", () => {
   it("preserves preferred-store failures and does not issue an unscoped search", async () => {
     const preferredLocation = makeStorage();
     preferredLocation.get = () => {
-      throw new AppErrorException(authError("Reconnect the grocery account."));
+      throw authError("Reconnect the grocery account.");
     };
 
     const productGet = vi.fn<ProductGetFn>(async () => makeSearchResponse([]));

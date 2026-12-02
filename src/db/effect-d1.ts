@@ -19,16 +19,15 @@ export const makeShoppingDatabase = Effect.fnUntraced(function* (binding: D1Data
   return yield* makeWithDefaults({}).pipe(Effect.provideContext(services));
 });
 
-export function runD1Query<A, E>(query: Effect.Effect<A, E>): Promise<A> {
-  return Effect.runPromise(
-    Effect.mapError(query, (error) => {
-      if (isSqlError(error) && error.reason.cause instanceof Error) {
-        return new Error(`${error.message}: ${error.reason.cause.message}`, { cause: error });
-      }
+/** Surface the D1 driver's message (for example a constraint name) on a SQL failure. */
+export function d1Query<A, E>(query: Effect.Effect<A, E>): Effect.Effect<A, E | Error> {
+  return Effect.mapError(query, (error) => {
+    if (isSqlError(error) && error.reason.cause instanceof Error) {
+      return new Error(`${error.message}: ${error.reason.cause.message}`, { cause: error });
+    }
 
-      return error;
-    }),
-  );
+    return error;
+  });
 }
 
 export function batchStatement(db: ShoppingDatabase, query: BatchQuery) {

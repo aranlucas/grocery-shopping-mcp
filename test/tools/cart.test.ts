@@ -1,4 +1,5 @@
 import { Result, Schema } from "effect";
+import { fromPromises, type PromisePort } from "@test/promise-ports.js";
 import {
   type TestToolResult,
   type TestToolHandler as ToolHandler,
@@ -32,7 +33,7 @@ interface CartPutConfig {
 interface CartToolContext {
   carts: CartStore;
   cartClient: KrogerClients["cartClient"];
-  storage: ShoppingStore & CartStore;
+  storage: PromisePort<ShoppingStore> & CartStore;
 }
 
 type AuthContext = {
@@ -130,16 +131,16 @@ type PutCall = { path: string; options: PutOptions };
 function makeStorage(
   storedList: ShoppingList | null = null,
   storedLocation: PreferredLocation | null = null,
-): ShoppingStore & CartStore {
-  return strictFake<ShoppingStore & CartStore>({
-    pantry: strictFake<ShoppingStore["pantry"]>({}),
-    equipment: strictFake<ShoppingStore["equipment"]>({}),
-    orderHistory: strictFake<ShoppingStore["orderHistory"]>({}),
-    preferredLocation: strictFake<ShoppingStore["preferredLocation"]>({
+): PromisePort<ShoppingStore> & CartStore {
+  return strictFake<PromisePort<ShoppingStore> & CartStore>({
+    pantry: strictFake<PromisePort<ShoppingStore>["pantry"]>({}),
+    equipment: strictFake<PromisePort<ShoppingStore>["equipment"]>({}),
+    orderHistory: strictFake<PromisePort<ShoppingStore>["orderHistory"]>({}),
+    preferredLocation: strictFake<PromisePort<ShoppingStore>["preferredLocation"]>({
       get: async () => storedLocation,
       set: async () => {},
     }),
-    shoppingList: strictFake<ShoppingStore["shoppingList"]>({
+    shoppingList: strictFake<PromisePort<ShoppingStore>["shoppingList"]>({
       get: async (id: string) => (id === SHORT_LIST_ID ? storedList : null),
       create: async () => storedList ?? listFixture(),
     }),
@@ -148,7 +149,7 @@ function makeStorage(
 }
 
 function makeContext(
-  storage?: ShoppingStore & CartStore,
+  storage?: PromisePort<ShoppingStore> & CartStore,
   putConfig: CartPutConfig = { status: 204 },
 ) {
   const putCalls: PutCall[] = [];
@@ -190,8 +191,10 @@ function registerCartTools(server: McpRegistration, context: CartToolContext) {
   registerCartToolsImpl(server, {
     carts: context.carts,
     cartClient: context.cartClient,
-    preferredLocation: context.storage.preferredLocation,
-    shoppingList: context.storage.shoppingList,
+    preferredLocation: fromPromises<ShoppingStore["preferredLocation"]>(
+      context.storage.preferredLocation,
+    ),
+    shoppingList: fromPromises<ShoppingStore["shoppingList"]>(context.storage.shoppingList),
   });
 }
 

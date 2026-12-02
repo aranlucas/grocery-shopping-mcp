@@ -1,7 +1,7 @@
 import { CoercedNumber, strictStruct } from "../utils/schema.js";
 import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
-import { Schema, Effect, Result } from "effect";
+import { Schema, Effect, Option } from "effect";
 
 import type { AppError } from "../errors.js";
 import type { ShoppingList, ShoppingListItem, ShoppingListSummary } from "../domain/shopping.js";
@@ -19,8 +19,8 @@ import type {
   ShoppingListStore,
 } from "../utils/shopping-store.js";
 import { getProps } from "../utils/request-identity.js";
-import { safeResolveLocationId } from "../utils/resolve-location.js";
-import { safeStorage } from "../utils/result.js";
+import { resolveLocation } from "../utils/resolve-location.js";
+import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flags.js";
 import { MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
@@ -141,15 +141,13 @@ export type ShoppingListToolDependencies = {
   shoppingList: ShoppingListStore;
 };
 
-async function toStoredItems(
+function toStoredItems(
   productService: ShoppingListProductService,
   items: ShoppingListItemInput[],
-): Promise<Result.Result<ShoppingListItem[], AppError>> {
+): Effect.Effect<ShoppingListItem[], AppError> {
   const missingUpcs = items.flatMap((item) => (!item.productName && item.upc ? [item.upc] : []));
 
-  const enriched = await productService.enrichProductNames(missingUpcs);
-
-  return Result.map(enriched, (names) => {
+  return Effect.map(productService.enrichProductNames(missingUpcs), (names) => {
     const nameByUpc = new Map(missingUpcs.map((upc, index) => [upc, names[index]]));
 
     return items.map((item) => {
@@ -185,9 +183,10 @@ export function createShoppingListRecord(
   shoppingList: ShoppingListStore,
   name: string,
   items: ShoppingListItem[],
-): Promise<Result.Result<CreateShoppingListResult, AppError>> {
-  return safeStorage(() => shoppingList.create({ name, items }), "create shopping list").then(
-    Result.map((list) => ({ listId: list.id, list })),
+): Effect.Effect<CreateShoppingListResult, AppError> {
+  return shoppingList.create({ name, items }).pipe(
+    storage("create shopping list"),
+    Effect.map((list) => ({ listId: list.id, list })),
   );
 }
 
@@ -279,30 +278,25 @@ export function registerShoppingListTools(
       Effect.gen(function* () {
         yield* getProps;
 
-        const enriched = yield* Effect.promise(() => toStoredItems(productService, items));
-
-        if (Result.isFailure(enriched)) {
-          return yield* Effect.fail(enriched.failure);
-        }
-
-        const enrichedItems = enriched.success;
+        const enrichedItems = yield* toStoredItems(productService, items);
 
         // Best-effort pantry/deal flags (see item-flags.ts): a storage/cache
         // miss or error yields no flag, never a failed tool call. Location is
         // resolved best-effort too — no preferred store just means no deal
         // flags, not an error for this tool.
-        const [pantryItems, resolvedLocation] = yield* Effect.promise(() =>
-          Promise.all([
+        const [pantryItems, locationId] = yield* Effect.all(
+          [
             getPantryForFlags(pantryStore),
-            safeResolveLocationId(preferredLocation, undefined),
-          ]),
+            resolveLocation(preferredLocation).pipe(
+              Effect.map((store) => store.locationId),
+              Effect.option,
+              Effect.map(Option.getOrUndefined),
+            ),
+          ],
+          { concurrency: "unbounded" },
         );
 
-        const locationId = Result.isSuccess(resolvedLocation)
-          ? resolvedLocation.success.locationId
-          : undefined;
-
-        const deals = yield* Effect.promise(() => getDealsForFlags(weeklyDealsCache, locationId));
+        const deals = yield* getDealsForFlags(weeklyDealsCache, locationId);
 
         const lines = enrichedItems
           .map((item, index) => {
@@ -315,15 +309,11 @@ export function registerShoppingListTools(
           })
           .join("\n");
 
-        const result = yield* Effect.promise(() =>
-          createShoppingListRecord(shoppingList, listName, enrichedItems),
+        const { listId, list } = yield* createShoppingListRecord(
+          shoppingList,
+          listName,
+          enrichedItems,
         );
-
-        if (Result.isFailure(result)) {
-          return yield* Effect.fail(result.failure);
-        }
-
-        const { listId, list } = result.success;
 
         return {
           content: [
@@ -362,15 +352,7 @@ export function registerShoppingListTools(
         let resolvedId = listId;
 
         if (!resolvedId) {
-          const result = yield* Effect.promise(() =>
-            safeStorage(() => shoppingList.list(), "read shopping lists"),
-          );
-
-          if (Result.isFailure(result)) {
-            return yield* Effect.fail(result.failure);
-          }
-
-          const lists = result.success;
+          const lists = yield* shoppingList.list().pipe(storage("read shopping lists"));
 
           if (!name) {
             if (lists.length === 0) {
@@ -408,15 +390,7 @@ export function registerShoppingListTools(
 
         const listIdToRead = resolvedId;
 
-        const result = yield* Effect.promise(() =>
-          safeStorage(() => shoppingList.get(listIdToRead), "read shopping list"),
-        );
-
-        if (Result.isFailure(result)) {
-          return yield* Effect.fail(result.failure);
-        }
-
-        const list = result.success;
+        const list = yield* shoppingList.get(listIdToRead).pipe(storage("read shopping list"));
 
         if (!list) {
           return yield* Effect.fail(
@@ -449,36 +423,20 @@ export function registerShoppingListTools(
     },
     ({ listId, add, change: requestedChanges, remove: requested }) =>
       Effect.gen(function* () {
-        const additions = add
-          ? yield* Effect.promise(() => toStoredItems(productService, add))
-          : Result.succeed([]);
-
-        if (Result.isFailure(additions)) {
-          return yield* Effect.fail(additions.failure);
-        }
+        const additions = add ? yield* toStoredItems(productService, add) : [];
 
         const changes = requestedChanges ?? [];
 
-        const result = yield* Effect.promise(() =>
-          safeStorage(
-            () =>
-              shoppingList.edit(listId, {
-                add: additions.success,
-                change: changes.filter((entry) => entry.quantity !== 0),
-                remove: [
-                  ...(requested ?? []),
-                  ...changes.filter((entry) => entry.quantity === 0).map((entry) => entry.itemId),
-                ],
-              }),
-            "edit shopping list",
-          ),
-        );
-
-        if (Result.isFailure(result)) {
-          return yield* Effect.fail(result.failure);
-        }
-
-        const { list, added, changed, removed } = result.success;
+        const { list, added, changed, removed } = yield* shoppingList
+          .edit(listId, {
+            add: additions,
+            change: changes.filter((entry) => entry.quantity !== 0),
+            remove: [
+              ...(requested ?? []),
+              ...changes.filter((entry) => entry.quantity === 0).map((entry) => entry.itemId),
+            ],
+          })
+          .pipe(storage("edit shopping list"));
 
         const summary = [
           ...removed.map((id) => `Removed itemId=${id}.`),
@@ -514,15 +472,9 @@ export function registerShoppingListTools(
     },
     ({ listId }) =>
       Effect.gen(function* () {
-        const deleted = yield* Effect.promise(() =>
-          safeStorage(() => shoppingList.delete(listId), "delete shopping list"),
-        );
+        const deleted = yield* shoppingList.delete(listId).pipe(storage("delete shopping list"));
 
-        if (Result.isFailure(deleted)) {
-          return yield* Effect.fail(deleted.failure);
-        }
-
-        if (!deleted.success) {
+        if (!deleted) {
           return yield* Effect.fail(
             notFoundError(
               `No list with listId=${listId}; nothing was deleted. Call get_shopping_list with no arguments to see your lists.`,
@@ -530,20 +482,16 @@ export function registerShoppingListTools(
           );
         }
 
-        const text = `Deleted shopping list "${deleted.success.name}" (listId=${deleted.success.id}).`;
+        const text = `Deleted shopping list "${deleted.name}" (listId=${deleted.id}).`;
 
         // The delete already committed, so a failed re-read only drops the view.
-        const remaining = yield* Effect.promise(() =>
-          safeStorage(() => shoppingList.list(), "read shopping lists"),
-        );
-
-        if (Result.isFailure(remaining)) {
-          return textResult(text);
-        }
-
-        return shoppingListsViewResult(
-          remaining.success,
-          `${text} ${remaining.success.length} list(s) remain.`,
+        return yield* shoppingList.list().pipe(
+          storage("read shopping lists"),
+          Effect.match({
+            onSuccess: (remaining) =>
+              shoppingListsViewResult(remaining, `${text} ${remaining.length} list(s) remain.`),
+            onFailure: () => textResult(text),
+          }),
         );
       }),
   );

@@ -1,4 +1,6 @@
+import { Effect } from "effect";
 import { memoryKv } from "@test/memory-kv.js";
+import { fromPromises } from "@test/promise-ports.js";
 import { describe, expect, it } from "vitest";
 
 import type { QfcDealsApiResponse } from "@/services/qfc-weekly-deals.js";
@@ -6,6 +8,7 @@ import type { WeeklyDealsCache } from "@/services/weekly-deals/cache.js";
 import { createWeeklyDealsCache, buildWeeklyDealsCacheKey } from "@/services/weekly-deals/cache.js";
 import type { WeeklyDealsCacheEntry } from "@/services/weekly-deals/schema.js";
 import type { PantryItem } from "@/domain/shopping.js";
+import type { PantryStore } from "@/utils/shopping-store.js";
 
 import {
   dealFlagLabel,
@@ -148,7 +151,11 @@ describe("getPantryForFlags", () => {
     const pantry = [makePantryItem()];
     const pantryStore = { getAll: async () => pantry };
 
-    expect(await getPantryForFlags(pantryStore)).toEqual(pantry);
+    expect(
+      await Effect.runPromise(
+        getPantryForFlags(fromPromises<Pick<PantryStore, "getAll">>(pantryStore)),
+      ),
+    ).toEqual(pantry);
   });
 
   it("returns an empty list when storage throws", async () => {
@@ -158,7 +165,11 @@ describe("getPantryForFlags", () => {
       },
     };
 
-    expect(await getPantryForFlags(pantryStore)).toEqual([]);
+    expect(
+      await Effect.runPromise(
+        getPantryForFlags(fromPromises<Pick<PantryStore, "getAll">>(pantryStore)),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -189,7 +200,7 @@ describe("getDealsForFlags", () => {
 
     const cache = makeCacheContext(store);
 
-    expect(await getDealsForFlags(cache, "70500847")).toEqual(deals);
+    expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual(deals);
   });
 
   it("returns deals from a stale-but-within-grace cache entry", async () => {
@@ -224,12 +235,12 @@ describe("getDealsForFlags", () => {
 
     const cache = makeCacheContext(store);
 
-    expect(await getDealsForFlags(cache, "70500847")).toEqual(deals);
+    expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual(deals);
   });
 
   it("returns an empty list on a cold cache (no KV entry)", async () => {
     const cache = makeCacheContext(new Map());
-    expect(await getDealsForFlags(cache, "70500847")).toEqual([]);
+    expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual([]);
   });
 
   it("returns an empty list when the cache entry is past its stale grace window", async () => {
@@ -249,7 +260,7 @@ describe("getDealsForFlags", () => {
 
     const cache = makeCacheContext(store);
 
-    expect(await getDealsForFlags(cache, "70500847")).toEqual([]);
+    expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual([]);
   });
 
   it("returns an empty list, not a throw, for a corrupted cache entry", async () => {
@@ -265,11 +276,11 @@ describe("getDealsForFlags", () => {
 
     const cache = makeCacheContext(store);
 
-    await expect(getDealsForFlags(cache, "70500847")).resolves.toEqual([]);
+    await expect(Effect.runPromise(getDealsForFlags(cache, "70500847"))).resolves.toEqual([]);
   });
 
   it("returns an empty list when there is no USER_DATA_KV binding", async () => {
     const cache = makeCacheContext(null);
-    expect(await getDealsForFlags(cache, "70500847")).toEqual([]);
+    expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual([]);
   });
 });

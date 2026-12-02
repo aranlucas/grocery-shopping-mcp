@@ -1,4 +1,5 @@
 import { Result, Schema } from "effect";
+import type { PromisePort } from "@test/promise-ports.js";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { OrderRecord } from "@/domain/shopping.js";
@@ -10,6 +11,7 @@ import { parseToolPayload } from "@test/app-payload.js";
 import { strictFake } from "@test/strict-fake.js";
 import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
+import { toPromises } from "@test/promise-ports.js";
 import {
   getCapturedHandler,
   getCapturedTool,
@@ -33,7 +35,10 @@ describe("order storage-backed tools", () => {
   });
 
   it("records a retried orderId once and rejects reuse for different items", async () => {
-    const shopper = createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());
+    const shopper = toPromises(
+      createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID()),
+    );
+
     registerOrders(makeContext(makeStorage({ orderHistory: shopper.orderHistory })));
     const record = getCapturedHandler("record_order");
     const items = [{ productName: "Milk", quantity: 2 }];
@@ -54,7 +59,7 @@ describe("order storage-backed tools", () => {
     const storedOrders: OrderRecord[] = [];
 
     const storage = makeStorage({
-      orderHistory: strictFake<OrderHistoryStore>({
+      orderHistory: strictFake<PromisePort<OrderHistoryStore>>({
         add: async (order: OrderRecord) => {
           storedOrders.push(order);
 

@@ -1,4 +1,5 @@
-import { Result } from "effect";
+import { Effect } from "effect";
+import { fromPromises, type PromisePort } from "@test/promise-ports.js";
 import { applyListEdit } from "@/domain/list-edit.js";
 import { cartClient, productClient, locationClient } from "@test/kroger-clients.js";
 
@@ -82,9 +83,10 @@ export function resetToolTestHarness() {
   authenticate();
 }
 
-export function makeStorage(
-  overrides: Partial<ShoppingStore & CartStore> = {},
-): ShoppingStore & CartStore {
+/** Promise-based shopping data fake; `makeContext` serves it to tools as Effect ports. */
+export type TestStorage = PromisePort<ShoppingStore> & CartStore;
+
+export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
   const pantryItems: PantryItem[] = [];
   const equipmentItems: EquipmentItem[] = [];
   const orders: OrderRecord[] = [];
@@ -101,7 +103,7 @@ export function makeStorage(
     return list;
   };
 
-  const storage: ShoppingStore & CartStore = {
+  const storage: TestStorage = {
     updateInventory: async ({ addPantry, consumePantry, addEquipment, removeEquipment }) => {
       await storage.pantry.add(addPantry);
       await storage.pantry.consume(consumePantry);
@@ -279,12 +281,11 @@ export function makeProductService(
   nameByUpc: Record<string, string> = {},
 ): Pick<ProductService, "getProduct" | "enrichProductNames" | "resolveProducts"> {
   return {
-    getProduct: () => {
-      throw new Error("ProductService.getProduct stub not configured for this test");
-    },
-    enrichProductNames: async (upcs: string[]) =>
-      Result.succeed(upcs.map((upc) => nameByUpc[upc] ?? null)),
-    resolveProducts: async () => Result.succeed({ results: [], exactUpcs: new Set<string>() }),
+    getProduct: () =>
+      Effect.die(new Error("ProductService.getProduct stub not configured for this test")),
+    enrichProductNames: (upcs: string[]) =>
+      Effect.succeed(upcs.map((upc) => nameByUpc[upc] ?? null)),
+    resolveProducts: () => Effect.succeed({ results: [], exactUpcs: new Set<string>() }),
   };
 }
 
@@ -294,7 +295,7 @@ export type ToolTestContext = {
   productClient: KrogerClients["productClient"];
   locationClient: KrogerClients["locationClient"];
   productService: Pick<ProductService, "getProduct" | "enrichProductNames" | "resolveProducts">;
-  storage: ShoppingStore & CartStore;
+  storage: TestStorage;
   updateInventory: ShoppingStore["updateInventory"];
   carts: CartStore;
   preferredLocation: PreferredLocationStore;
@@ -323,25 +324,27 @@ export function makeContext(storage = makeStorage(), productService = makeProduc
     productService,
     storage,
     get updateInventory() {
-      return context.storage.updateInventory;
+      return fromPromises<Pick<ShoppingStore, "updateInventory">>({
+        updateInventory: context.storage.updateInventory,
+      }).updateInventory;
     },
     get carts() {
       return context.storage;
     },
     get preferredLocation() {
-      return context.storage.preferredLocation;
+      return fromPromises<PreferredLocationStore>(context.storage.preferredLocation);
     },
     get pantry() {
-      return context.storage.pantry;
+      return fromPromises<PantryStore>(context.storage.pantry);
     },
     get equipment() {
-      return context.storage.equipment;
+      return fromPromises<EquipmentStore>(context.storage.equipment);
     },
     get orderHistory() {
-      return context.storage.orderHistory;
+      return fromPromises<OrderHistoryStore>(context.storage.orderHistory);
     },
     get shoppingList() {
-      return context.storage.shoppingList;
+      return fromPromises<ShoppingListStore>(context.storage.shoppingList);
     },
     cache: null,
     get weeklyDealsCache() {
@@ -362,7 +365,7 @@ export function makeContext(storage = makeStorage(), productService = makeProduc
 }
 
 export function makeCartContext(
-  storage: ShoppingStore & CartStore,
+  storage: TestStorage,
   cartStatus = 204,
   productService = makeProductService(),
 ) {
