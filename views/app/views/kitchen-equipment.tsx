@@ -7,7 +7,7 @@ import {
   parseToolResult,
 } from "../../shared/types.js";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { Badge } from "../../shared/ui/badge";
 
@@ -147,11 +147,6 @@ export function KitchenEquipmentView({
     [app, setData],
   );
 
-  const headerBadge = useMemo(
-    () => <span className="font-mono text-xs text-gray-400">{items.length} items</span>,
-    [items.length],
-  );
-
   if (items.length === 0) {
     return (
       <div className="mx-auto max-w-2xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
@@ -169,7 +164,11 @@ export function KitchenEquipmentView({
 
   return (
     <div className="mx-auto max-w-2xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
-      <SectionHeader title="Kitchen Equipment" badge={headerBadge} subtitle={actionDetail} />
+      <SectionHeader
+        title="Kitchen Equipment"
+        countLabel={`${items.length} items`}
+        subtitle={actionDetail}
+      />
       <div className="divide-y divide-border">
         {items.map((item) => (
           <KitchenEquipmentRow

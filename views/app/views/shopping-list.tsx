@@ -14,6 +14,7 @@ import { ActionButton, CartActionControl, SectionHeader } from "../../shared/com
 import { useResettableState } from "../../shared/hooks.js";
 import { EmptyState } from "../../shared/status.js";
 import { editShoppingListItem, recordPurchase } from "../tool-calls.js";
+import { keyedShoppingItems } from "../shopping-item-keys.js";
 import { useCartAction } from "../use-cart-action.js";
 
 type ShoppingListItemProps = {
@@ -235,44 +236,17 @@ function ShoppingItemRow({ item, canEdit, onEdit }: ShoppingListItemProps) {
   );
 }
 
-export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingListViewProps) {
-  const { name, items, listId } = data;
+function ShoppingListRows({ data, setData, app, canCallTools }: ShoppingListViewProps) {
+  const { listId, items } = data;
 
-  const cart = useCartAction(app, {
-    kind: "list",
-    listId,
-    modality: data.fulfillment?.modality ?? "PICKUP",
-    storeId: data.fulfillment?.storeId,
-  });
+  const sortedItems = useMemo(() => {
+    const rows = keyedShoppingItems(items);
 
-  // Keyed by list, not by list contents: editing an item must not re-enable
-  // an action that already ran (for example recording the purchase twice).
-  const [matchState, setMatchState] = useResettableState(
-    listId,
-    (): "idle" | "loading" | "done" | "error" => "idle",
-  );
-
-  const [matchError, setMatchError] = useResettableState(listId, (): string | null => null);
-
-  const [purchaseState, setPurchaseState] = useResettableState(
-    listId,
-    (): "idle" | "loading" | "done" | "error" => "idle",
-  );
-
-  const [purchaseError, setPurchaseError] = useResettableState(listId, (): string | null => null);
-
-  const readyItems = useMemo(() => items.filter((item) => Boolean(item.upc)), [items]);
-
-  const unmatchedItems = useMemo(() => items.filter((item) => !item.upc), [items]);
-
-  const sortedItems = useMemo(
-    () => [...items.filter((item) => !item.checked), ...items.filter((item) => item.checked)],
-    [items],
-  );
-
-  const checkedCount = useMemo(() => items.filter((item) => item.checked).length, [items]);
-
-  const { total, pricedCount } = useMemo(() => estimateListTotal(items), [items]);
+    return [
+      ...rows.filter(({ item }) => !item.checked),
+      ...rows.filter(({ item }) => item.checked),
+    ];
+  }, [items]);
 
   // Show the edit immediately, then adopt the server's list; roll back if the
   // edit fails so the row never shows a change that wasn't saved.
@@ -329,6 +303,129 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
     [app, data, listId, setData, setEditing],
   );
 
+  const canEdit = canCallTools && setData !== undefined && !editing;
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return (
+    <ul className="m-0 list-none divide-y divide-border p-0">
+      {sortedItems.map(({ item, key }) => (
+        <ShoppingItemRow key={key} item={item} canEdit={canEdit} onEdit={handleEdit} />
+      ))}
+    </ul>
+  );
+}
+
+type ShoppingListSummaryProps = {
+  itemCount: number;
+  readyCount: number;
+  checkedCount: number;
+  pricedCount: number;
+};
+
+function ShoppingListSummary({
+  itemCount,
+  readyCount,
+  checkedCount,
+  pricedCount,
+}: ShoppingListSummaryProps) {
+  const unmatchedCount = itemCount - readyCount;
+
+  return (
+    <p className="mbe-3 text-sm text-gray-600">
+      {readyCount} of {itemCount} items ready for your Kroger pickup cart.
+      {unmatchedCount > 0 && ` ${unmatchedCount} still need a Kroger match.`}
+      {checkedCount > 0 && ` ${checkedCount} checked off.`}
+      {pricedCount > 0 &&
+        pricedCount < itemCount &&
+        ` Estimate covers ${pricedCount} priced items.`}
+    </p>
+  );
+}
+
+type ShoppingListFeedbackProps = {
+  addedToCart: boolean;
+  recorded: boolean;
+  purchaseError: string | null;
+  matchError: string | null;
+  canCallTools: boolean;
+};
+
+function ShoppingListFeedback({
+  addedToCart,
+  recorded,
+  purchaseError,
+  matchError,
+  canCallTools,
+}: ShoppingListFeedbackProps) {
+  return (
+    <>
+      {addedToCart && (
+        <output className="mbs-3 block text-sm text-emerald-700">
+          Added to your pickup cart. Review your cart in Kroger to complete your purchase, then mark
+          it as purchased here.
+        </output>
+      )}
+      {recorded && (
+        <output className="mbs-3 block text-sm text-emerald-700">
+          Recorded in your order history.
+        </output>
+      )}
+      {purchaseError && (
+        <p role="alert" className="mbs-3 text-sm text-red-600">
+          {purchaseError}
+        </p>
+      )}
+      {matchError && (
+        <p role="alert" className="mbs-3 text-sm text-red-600">
+          {matchError}
+        </p>
+      )}
+      {!canCallTools && (
+        <p className="mbs-3 text-sm text-gray-500">
+          Ask your assistant to add these items to your cart.
+        </p>
+      )}
+    </>
+  );
+}
+
+export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingListViewProps) {
+  const { name, items, listId } = data;
+
+  const cart = useCartAction(app, {
+    kind: "list",
+    listId,
+    modality: data.fulfillment?.modality ?? "PICKUP",
+    storeId: data.fulfillment?.storeId,
+  });
+
+  // Keyed by list, not by list contents: editing an item must not re-enable
+  // an action that already ran (for example recording the purchase twice).
+  const [matchState, setMatchState] = useResettableState(
+    listId,
+    (): "idle" | "loading" | "done" | "error" => "idle",
+  );
+
+  const [matchError, setMatchError] = useResettableState(listId, (): string | null => null);
+
+  const [purchaseState, setPurchaseState] = useResettableState(
+    listId,
+    (): "idle" | "loading" | "done" | "error" => "idle",
+  );
+
+  const [purchaseError, setPurchaseError] = useResettableState(listId, (): string | null => null);
+
+  const readyItems = useMemo(() => items.filter((item) => Boolean(item.upc)), [items]);
+
+  const unmatchedItems = useMemo(() => items.filter((item) => !item.upc), [items]);
+
+  const checkedCount = useMemo(() => items.filter((item) => item.checked).length, [items]);
+
+  const { total, pricedCount } = useMemo(() => estimateListTotal(items), [items]);
+
   const handleFindMatches = useCallback(async () => {
     setMatchState("loading");
     setMatchError(null);
@@ -375,8 +472,6 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
     [items.length, pricedCount, total],
   );
 
-  const canEdit = canCallTools && setData !== undefined && !editing;
-
   const cartDone = cart.state.status === "added" || cart.state.status === "already_added";
 
   return (
@@ -389,93 +484,61 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
           description="Add items from product search results."
         />
       ) : (
-        <>
-          <div className="mbe-2 border-be border-border pbe-5">
-            <p className="mbe-3 text-sm text-gray-600">
-              {readyItems.length} of {items.length} items ready for your Kroger pickup cart.
-              {unmatchedItems.length > 0 && ` ${unmatchedItems.length} still need a Kroger match.`}
-              {checkedCount > 0 && ` ${checkedCount} checked off.`}
-              {pricedCount > 0 &&
-                pricedCount < items.length &&
-                ` Estimate covers ${pricedCount} priced items.`}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {readyItems.length > 0 && (
-                <CartActionControl
-                  app={app}
-                  state={cart.state}
-                  onSubmit={cart.submit}
-                  disabled={!canCallTools}
-                  idleLabel={`Add ${readyItems.length} ${readyItems.length === 1 ? "item" : "items"} to cart`}
-                  loadingLabel="Adding to cart…"
-                  doneLabel="Added to cart"
-                  failLabel="Retry adding to cart"
-                />
-              )}
-              {cartDone && (
-                <ActionButton
-                  state={purchaseState}
-                  onClick={handleMarkPurchased}
-                  disabled={!canCallTools || purchaseState === "done"}
-                  idleLabel="Mark as purchased"
-                  loadingLabel="Recording…"
-                  doneLabel="Recorded"
-                  failLabel="Retry recording"
-                  variant="secondary"
-                />
-              )}
-              {unmatchedItems.length > 0 && (
-                <ActionButton
-                  state={matchState}
-                  onClick={handleFindMatches}
-                  disabled={!app || matchState === "done"}
-                  idleLabel="Find Kroger matches"
-                  loadingLabel="Asking assistant…"
-                  doneLabel="Asked assistant"
-                  failLabel="Retry finding matches"
-                  variant="secondary"
-                />
-              )}
-            </div>
-            {cart.state.status === "added" && (
-              <output className="mbs-3 block text-sm text-emerald-700">
-                Added to your pickup cart. Review your cart in Kroger to complete your purchase,
-                then mark it as purchased here.
-              </output>
+        <div className="mbe-2 border-be border-border pbe-5">
+          <ShoppingListSummary
+            itemCount={items.length}
+            readyCount={readyItems.length}
+            checkedCount={checkedCount}
+            pricedCount={pricedCount}
+          />
+          <div className="flex flex-wrap gap-2">
+            {readyItems.length > 0 && (
+              <CartActionControl
+                app={app}
+                state={cart.state}
+                onSubmit={cart.submit}
+                disabled={!canCallTools}
+                idleLabel={`Add ${readyItems.length} ${readyItems.length === 1 ? "item" : "items"} to cart`}
+                loadingLabel="Adding to cart…"
+                doneLabel="Added to cart"
+                failLabel="Retry adding to cart"
+              />
             )}
-            {purchaseState === "done" && (
-              <output className="mbs-3 block text-sm text-emerald-700">
-                Recorded in your order history.
-              </output>
+            {cartDone && (
+              <ActionButton
+                state={purchaseState}
+                onClick={handleMarkPurchased}
+                disabled={!canCallTools || purchaseState === "done"}
+                idleLabel="Mark as purchased"
+                loadingLabel="Recording…"
+                doneLabel="Recorded"
+                failLabel="Retry recording"
+                variant="secondary"
+              />
             )}
-            {purchaseError && (
-              <p role="alert" className="mbs-3 text-sm text-red-600">
-                {purchaseError}
-              </p>
-            )}
-            {matchError && (
-              <p role="alert" className="mbs-3 text-sm text-red-600">
-                {matchError}
-              </p>
-            )}
-            {!canCallTools && (
-              <p className="mbs-3 text-sm text-gray-500">
-                Ask your assistant to add these items to your cart.
-              </p>
+            {unmatchedItems.length > 0 && (
+              <ActionButton
+                state={matchState}
+                onClick={handleFindMatches}
+                disabled={!app || matchState === "done"}
+                idleLabel="Find Kroger matches"
+                loadingLabel="Asking assistant…"
+                doneLabel="Asked assistant"
+                failLabel="Retry finding matches"
+                variant="secondary"
+              />
             )}
           </div>
-          <ul className="m-0 list-none divide-y divide-border p-0">
-            {sortedItems.map((item, index) => (
-              <ShoppingItemRow
-                key={item.id ?? `${index}:${item.productName}`}
-                item={item}
-                canEdit={canEdit}
-                onEdit={handleEdit}
-              />
-            ))}
-          </ul>
-        </>
+          <ShoppingListFeedback
+            addedToCart={cart.state.status === "added"}
+            recorded={purchaseState === "done"}
+            purchaseError={purchaseError}
+            matchError={matchError}
+            canCallTools={canCallTools}
+          />
+        </div>
       )}
+      <ShoppingListRows data={data} app={app} setData={setData} canCallTools={canCallTools} />
     </div>
   );
 }

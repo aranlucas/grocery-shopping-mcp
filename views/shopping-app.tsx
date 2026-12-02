@@ -1,5 +1,4 @@
-import { Effect, Option, Schema } from "effect";
-
+import { Match } from "effect";
 import type { App, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
@@ -29,18 +28,10 @@ import {
 } from "./shared/status.js";
 import { parseToolResult } from "./shared/types.js";
 
-const partialToolInputSchema = Schema.Struct({
-  terms: Schema.optional(Schema.mutable(Schema.Array(Schema.String))).pipe(
-    Schema.catchDecoding(() => Effect.succeed(Option.none())),
-  ),
-});
-
-type PartialToolInput = (typeof partialToolInputSchema)["Type"];
-
 export function ShoppingApp() {
   const [toolResult, setToolResult] = useState<CallToolResult | null>(null);
 
-  const [partialArgs, setPartialArgs] = useState<PartialToolInput | null>(null);
+  const [receivingInput, setReceivingInput] = useState(false);
 
   const [hostContext, setHostContext] = useState<McpUiHostContext | undefined>();
 
@@ -52,23 +43,23 @@ export function ShoppingApp() {
         return {};
       };
 
-      createdApp.ontoolinputpartial = (params) => {
+      createdApp.ontoolinputpartial = () => {
         setToolResult(null);
-        setPartialArgs(Schema.decodeUnknownSync(partialToolInputSchema)(params.arguments ?? {}));
+        setReceivingInput(true);
       };
 
       createdApp.ontoolinput = () => {
         setToolResult(null);
-        setPartialArgs(null);
+        setReceivingInput(false);
       };
 
       createdApp.ontoolresult = (result) => {
-        setPartialArgs(null);
+        setReceivingInput(false);
         setToolResult(result);
       };
 
       createdApp.ontoolcancelled = () => {
-        setPartialArgs(null);
+        setReceivingInput(false);
         setToolResult({
           isError: true,
           content: [
@@ -106,7 +97,7 @@ export function ShoppingApp() {
     <ShoppingAppInner
       app={app}
       toolResult={toolResult}
-      partialArgs={partialArgs}
+      receivingInput={receivingInput}
       hostContext={hostContext}
     />
   );
@@ -115,49 +106,38 @@ export function ShoppingApp() {
 interface ShoppingAppInnerProps {
   app: App;
   toolResult: CallToolResult | null;
-  partialArgs: PartialToolInput | null;
+  receivingInput: boolean;
   hostContext?: McpUiHostContext;
 }
 
-function getPartialLoadingMessage(viewKey: string | null, args: PartialToolInput): string {
-  switch (viewKey) {
-    case "search_products": {
-      const terms = args.terms;
+type ToolInputLoadingProps = { toolName?: string };
 
-      if (terms?.length) {
-        return `Searching for ${terms.join(", ")}…`;
-      }
-
-      return "Searching products…";
-    }
-
-    case "search_stores":
-      return "Searching stores…";
-    case "set_preferred_store":
-      return "Saving preferred store…";
-    case "create_shopping_list":
-      return "Creating shopping list…";
-    case "add_shopping_list_to_cart":
-      return "Adding to cart…";
-    case "get_shopping_list":
-      return "Loading shopping list…";
-    case "update_shopping_list":
-      return "Updating shopping list…";
-    case "shop_for_items":
-      return "Shopping for items…";
-    case "update_inventory":
-      return "Updating inventory…";
+function ToolInputLoading({ toolName = "" }: ToolInputLoadingProps) {
+  switch (toolName) {
+    case "search_products":
+      return <ProductSearchSkeleton />;
     case "get_weekly_deals":
-      return "Fetching weekly deals…";
-    case null:
-      return "Loading…";
+      return <WeeklyDealsSkeleton />;
+    case "create_shopping_list":
+    case "get_shopping_list":
+    case "update_shopping_list":
+    case "shop_for_items":
+    case "update_inventory":
+    case "record_order":
+      return <ListSkeleton />;
+    case "search_stores":
+      return <Loading message="Searching stores…" />;
+    case "set_preferred_store":
+      return <Loading message="Saving preferred store…" />;
+    case "add_shopping_list_to_cart":
+      return <Loading message="Adding to cart…" />;
     default:
-      return "Loading…";
+      return <Loading message="Loading…" />;
   }
 }
 
-function ShoppingAppInner({ app, toolResult, partialArgs, hostContext }: ShoppingAppInnerProps) {
-  const toolName = hostContext?.toolInfo?.tool?.name ?? null;
+function ShoppingAppInner({ app, toolResult, receivingInput, hostContext }: ShoppingAppInnerProps) {
+  const toolName = hostContext?.toolInfo?.tool?.name;
 
   const [data, setData] = useResettableState(toolResult, parseToolResult);
   const canCallTools = !!app.getHostCapabilities()?.serverTools;
@@ -174,31 +154,8 @@ function ShoppingAppInner({ app, toolResult, partialArgs, hostContext }: Shoppin
   }
 
   if (!data) {
-    if (partialArgs) {
-      switch (toolName) {
-        case "search_products":
-          return <ProductSearchSkeleton />;
-        case "get_weekly_deals":
-          return <WeeklyDealsSkeleton />;
-        case "create_shopping_list":
-        case "get_shopping_list":
-        case "update_shopping_list":
-        case "shop_for_items":
-        case "update_inventory":
-        case "record_order":
-          return <ListSkeleton />;
-        case null: {
-          const message = getPartialLoadingMessage(toolName, partialArgs);
-
-          return <Loading message={message} />;
-        }
-
-        default: {
-          const message = getPartialLoadingMessage(toolName, partialArgs);
-
-          return <Loading message={message} />;
-        }
-      }
+    if (receivingInput) {
+      return <ToolInputLoading toolName={toolName} />;
     }
 
     return toolResult ? (
@@ -208,72 +165,71 @@ function ShoppingAppInner({ app, toolResult, partialArgs, hostContext }: Shoppin
     );
   }
 
-  switch (data.view) {
-    case "meal_plan":
-      return (
+  return Match.value(data).pipe(
+    Match.discriminatorsExhaustive("view")({
+      meal_plan: (result) => (
         <MealPlanView
-          key={data.plan.id}
-          data={data}
+          key={result.plan.id}
+          data={result}
           setData={setData}
           app={app}
           canCallTools={canCallTools}
         />
-      );
-    case "meal_plans":
-      return <MealPlansView data={data} setData={setData} app={app} canCallTools={canCallTools} />;
-    case "search_products":
-      return (
+      ),
+      meal_plans: (result) => (
+        <MealPlansView data={result} setData={setData} app={app} canCallTools={canCallTools} />
+      ),
+      search_products: (result) => (
         <ProductSearchView
-          data={data}
+          data={result}
           app={app}
           canCallTools={canCallTools}
           hostContext={hostContext}
         />
-      );
-    case "get_product":
-      return <ProductDetailView data={data} app={app} canCallTools={canCallTools} />;
-    case "search_stores":
-      return (
+      ),
+      get_product: (result) => (
+        <ProductDetailView data={result} app={app} canCallTools={canCallTools} />
+      ),
+      search_stores: (result) => (
         <LocationResultsView
-          data={data}
+          data={result}
           setData={setData}
           app={app}
           canCallTools={canCallTools}
           hostContext={hostContext}
         />
-      );
-    case "get_store":
-      return <LocationDetailView data={data} app={app} canCallTools={canCallTools} />;
-    case "set_preferred_store":
-      return <PreferredStoreView data={data} />;
-    case "create_shopping_list":
-      return (
-        <ShoppingListView data={data} setData={setData} app={app} canCallTools={canCallTools} />
-      );
-    case "shopping_lists":
-      return (
-        <ShoppingListsView data={data} setData={setData} app={app} canCallTools={canCallTools} />
-      );
-    case "add_shopping_list_to_cart":
-      return <AddToCartView data={data} />;
-    case "pantry":
-      return <PantryView data={data} setData={setData} app={app} canCallTools={canCallTools} />;
-    case "kitchen_equipment":
-      return (
-        <KitchenEquipmentView data={data} setData={setData} app={app} canCallTools={canCallTools} />
-      );
-    case "get_weekly_deals":
-      return (
+      ),
+      get_store: (result) => (
+        <LocationDetailView data={result} app={app} canCallTools={canCallTools} />
+      ),
+      set_preferred_store: (result) => <PreferredStoreView data={result} />,
+      create_shopping_list: (result) => (
+        <ShoppingListView data={result} setData={setData} app={app} canCallTools={canCallTools} />
+      ),
+      shopping_lists: (result) => (
+        <ShoppingListsView data={result} setData={setData} app={app} canCallTools={canCallTools} />
+      ),
+      add_shopping_list_to_cart: (result) => <AddToCartView data={result} />,
+      pantry: (result) => (
+        <PantryView data={result} setData={setData} app={app} canCallTools={canCallTools} />
+      ),
+      kitchen_equipment: (result) => (
+        <KitchenEquipmentView
+          data={result}
+          setData={setData}
+          app={app}
+          canCallTools={canCallTools}
+        />
+      ),
+      get_weekly_deals: (result) => (
         <WeeklyDealsView
-          data={data}
+          data={result}
           app={app}
           canCallTools={canCallTools}
           hostContext={hostContext}
         />
-      );
-    case "record_order":
-      return <OrderHistoryView data={data} />;
-    default:
-      return <ErrorDisplay message="This result can't be displayed." />;
-  }
+      ),
+      record_order: (result) => <OrderHistoryView data={result} />,
+    }),
+  );
 }

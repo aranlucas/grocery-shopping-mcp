@@ -148,6 +148,29 @@ function DealCard({ deal, canCallTools, canMessage, onSearch, onPlanMeal }: Deal
   );
 }
 
+function WeeklyDealsHeader({ data, app, hostContext }: Omit<WeeklyDealsViewProps, "canCallTools">) {
+  const { deals, validFrom, validTill } = data;
+
+  const headerBadge = useMemo(
+    () => <Badge variant="secondary">{deals.length} deals</Badge>,
+    [deals.length],
+  );
+
+  const headerTrailing = useMemo(
+    () => <DisplayModeToggle app={app} hostContext={hostContext} />,
+    [app, hostContext],
+  );
+
+  return (
+    <SectionHeader
+      title="Weekly Deals"
+      badge={headerBadge}
+      subtitle={validFrom && validTill ? `Valid ${validFrom} – ${validTill}` : undefined}
+      trailing={headerTrailing}
+    />
+  );
+}
+
 export function WeeklyDealsView({ data, app, canCallTools, hostContext }: WeeklyDealsViewProps) {
   const { deals, validFrom, validTill } = data;
   const [category, setCategory] = useResettableState(data, () => "");
@@ -241,16 +264,6 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
 
   const handleBack = useCallback(() => setSearchResult(null), [setSearchResult]);
 
-  const headerBadge = useMemo(
-    () => <Badge variant="secondary">{deals.length} deals</Badge>,
-    [deals.length],
-  );
-
-  const headerTrailing = useMemo(
-    () => <DisplayModeToggle app={app} hostContext={hostContext} />,
-    [app, hostContext],
-  );
-
   const warnings = data.warnings?.length
     ? data.warnings
     : data.cache?.state === "stale"
@@ -284,12 +297,7 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6">
-      <SectionHeader
-        title="Weekly Deals"
-        badge={headerBadge}
-        subtitle={validFrom && validTill ? `Valid ${validFrom} – ${validTill}` : undefined}
-        trailing={headerTrailing}
-      />
+      <WeeklyDealsHeader data={data} app={app} hostContext={hostContext} />
       {warnings.length > 0 && (
         <div
           role="note"
