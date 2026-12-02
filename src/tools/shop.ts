@@ -2,7 +2,7 @@ import { CoercedNumber, strictStruct } from "../utils/schema.js";
 import type { AppResultPayloads } from "../app-results.js";
 import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
-import { Schema, Effect, Result } from "effect";
+import { Schema, Effect } from "effect";
 
 import { appResult } from "../app-results.js";
 import { notFoundError, validationError } from "../errors.js";
@@ -12,7 +12,7 @@ import { searchProductsForTerms } from "../services/kroger/search.js";
 import type { WeeklyDealsCache } from "../services/weekly-deals/cache.js";
 import { formatProductSearchMarkdown } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
-import { safeResolveLocationId } from "../utils/resolve-location.js";
+import { resolveLocation } from "../utils/resolve-location.js";
 import type { PantryStore, PreferredLocationStore } from "../utils/shopping-store.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flags.js";
@@ -84,31 +84,23 @@ export function registerShopTools(
       Effect.gen(function* () {
         yield* getProps;
 
-        const location = yield* Effect.promise(() =>
-          safeResolveLocationId(preferredLocation, undefined),
+        const { locationId } = yield* resolveLocation(preferredLocation).pipe(
+          Effect.catchTag("NotFoundError", () =>
+            Effect.fail(
+              notFoundError(
+                "No preferred store set. Use search_stores to find a store, then set_preferred_store to save it, and try again.",
+              ),
+            ),
+          ),
         );
 
-        if (Result.isFailure(location)) {
-          return yield* Effect.fail(
-            location.failure.type === "NOT_FOUND"
-              ? notFoundError(
-                  "No preferred store set. Use search_stores to find a store, then set_preferred_store to save it, and try again.",
-                )
-              : location.failure,
-          );
-        }
-
-        const { locationId } = location.success;
-
-        const searches = yield* Effect.promise(() =>
-          searchProductsForTerms(
-            productClient,
-            items.map((item, index) => ({
-              requestId: `item_${index}`,
-              term: item.name,
-            })),
-            { locationId, limitPerTerm: 20 },
-          ),
+        const searches = yield* searchProductsForTerms(
+          productClient,
+          items.map((item, index) => ({
+            requestId: `item_${index}`,
+            term: item.name,
+          })),
+          { locationId, limitPerTerm: 20 },
         );
 
         const results = searches.map((result) => {
@@ -151,7 +143,7 @@ export function registerShopTools(
         if (totalProducts === 0) {
           const failed =
             results.find(
-              (result) => result.status === "failed" && result.error.type === "AUTH_ERROR",
+              (result) => result.status === "failed" && result.error._tag === "AuthError",
             ) ?? results.find((result) => result.status === "failed");
 
           return yield* Effect.fail(
@@ -163,8 +155,9 @@ export function registerShopTools(
           );
         }
 
-        const [pantryItems, deals] = yield* Effect.promise(() =>
-          Promise.all([getPantryForFlags(pantry), getDealsForFlags(weeklyDealsCache, locationId)]),
+        const [pantryItems, deals] = yield* Effect.all(
+          [getPantryForFlags(pantry), getDealsForFlags(weeklyDealsCache, locationId)],
+          { concurrency: "unbounded" },
         );
 
         const groups = results.map((result, index) => {

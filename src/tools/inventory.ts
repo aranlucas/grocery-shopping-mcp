@@ -1,7 +1,7 @@
 import { CoercedNumber } from "../utils/schema.js";
-import { registerEffectAppTool, registerEffectTool } from "../utils/effect-mcp.js";
+import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
-import { Schema, Effect, Result } from "effect";
+import { Schema, Effect } from "effect";
 
 import type { EquipmentItem, PantryItem } from "../domain/shopping.js";
 import type {
@@ -19,7 +19,7 @@ import {
   formatPreferredLocationCompact,
 } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
-import { safeStorage } from "../utils/result.js";
+import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { classifyExpiry } from "../services/expiry.js";
 import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
@@ -187,16 +187,12 @@ export function registerInventoryTools(
 
         const removeEquipment = equipmentChanges?.remove ?? [];
 
-        const updated = yield* Effect.promise(() =>
-          safeStorage(
-            () => updateInventory({ addPantry, consumePantry, addEquipment, removeEquipment }),
-            "update inventory",
-          ),
-        );
-
-        if (Result.isFailure(updated)) {
-          return yield* Effect.fail(updated.failure);
-        }
+        const updated = yield* updateInventory({
+          addPantry,
+          consumePantry,
+          addEquipment,
+          removeEquipment,
+        }).pipe(storage("update inventory"));
 
         const summary = [
           addPantry.length && `Added ${addPantry.length} pantry item(s).`,
@@ -205,11 +201,10 @@ export function registerInventoryTools(
           removeEquipment.length && `Removed ${removeEquipment.length} equipment item(s).`,
         ].filter(Boolean);
 
-        const pantryItems =
-          addPantry.length || consumePantry.length ? updated.success.pantry : undefined;
+        const pantryItems = addPantry.length || consumePantry.length ? updated.pantry : undefined;
 
         const equipmentItems =
-          addEquipment.length || removeEquipment.length ? updated.success.equipment : undefined;
+          addEquipment.length || removeEquipment.length ? updated.equipment : undefined;
 
         const sections = [summary.join(" ")];
 
@@ -230,7 +225,7 @@ export function registerInventoryTools(
       }),
   );
 
-  registerEffectTool(
+  registerEffectAppTool(
     server,
     "get_shopping_profile",
     {
@@ -260,25 +255,24 @@ export function registerInventoryTools(
       Effect.gen(function* () {
         yield* getProps;
 
-        const [profileResult, weeklyDeals] = yield* Effect.promise(() =>
-          Promise.all([
-            Promise.all([
-              safeStorage(() => preferredLocation.get(), "fetch preferred store"),
-              safeStorage(() => pantry.getAll(), "fetch pantry"),
-              safeStorage(() => equipment.getAll(), "fetch equipment"),
-              safeStorage(() => orderHistory.getRecent(50), "fetch order history"),
-            ]).then(Result.all),
-            includeWeeklyDeals
-              ? getMealPlanningDeals(loadWeeklyDeals, storeId)
-              : Promise.resolve(undefined),
-          ]),
-        );
-
-        if (Result.isFailure(profileResult)) {
-          return yield* Effect.fail(profileResult.failure);
-        }
-
-        const [preferredStore, pantryItems, equipmentItems, recentOrders] = profileResult.success;
+        const [[preferredStore, pantryItems, equipmentItems, recentOrders], weeklyDeals] =
+          yield* Effect.all(
+            [
+              Effect.all(
+                [
+                  preferredLocation.get().pipe(storage("fetch preferred store")),
+                  pantry.getAll().pipe(storage("fetch pantry")),
+                  equipment.getAll().pipe(storage("fetch equipment")),
+                  orderHistory.getRecent(50).pipe(storage("fetch order history")),
+                ],
+                { concurrency: "unbounded" },
+              ),
+              includeWeeklyDeals
+                ? getMealPlanningDeals(loadWeeklyDeals, storeId)
+                : Effect.succeed(undefined),
+            ],
+            { concurrency: "unbounded" },
+          );
 
         const now = Date.now();
 

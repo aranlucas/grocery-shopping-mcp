@@ -1,18 +1,15 @@
-import { Result } from "effect";
-import type { KrogerClients, KrogerReadOptions } from "../kroger/client.js";
-
-type ProductSearchOptions = KrogerReadOptions<"/v1/products">;
+import { Effect } from "effect";
+import type { KrogerClients } from "../kroger/client.js";
 
 import type { ProductSearchFn } from "../qfc-weekly-deals.js";
 import type { PreferredLocationStore } from "../../utils/shopping-store.js";
 import type { WeeklyDealsLoader, WeeklyDealsServiceDependencies } from "./service.js";
 import type { WeeklyDealsCache } from "./cache.js";
 
-import { AppErrorException } from "../../errors.js";
 import { getQfcWeeklyDeals } from "../qfc-weekly-deals.js";
 import { loadWeeklyDeals } from "./service.js";
-import { fromApiResponse } from "../../utils/result.js";
-import { safeResolveLocationId } from "../../utils/resolve-location.js";
+import { abortWith } from "../../utils/fetch.js";
+import { resolveLocation } from "../../utils/resolve-location.js";
 
 export type WeeklyDealsLoaderDependencies = {
   preferredLocation: PreferredLocationStore;
@@ -26,8 +23,8 @@ export function createWeeklyDealsLoader(
 ): WeeklyDealsLoader {
   const serviceDependencies: WeeklyDealsServiceDependencies = {
     resolveLocationId: (storeId) =>
-      safeResolveLocationId(dependencies.preferredLocation, storeId).then(
-        Result.map(({ locationId }) => locationId),
+      resolveLocation(dependencies.preferredLocation, storeId).pipe(
+        Effect.map(({ locationId }) => locationId),
       ),
     weeklyDealsCache: dependencies.weeklyDealsCache,
     fetchLive: async ({ locationId, limit, pageLimit, signal }) => {
@@ -49,35 +46,30 @@ export function createWeeklyDealsLoader(
   return (params) => loadWeeklyDeals(serviceDependencies, params);
 }
 
+/** The Promise-based QFC loader's product search: one Kroger call run at its own edge. */
 function createProductSearch(
   productClient: KrogerClients["productClient"],
   signal?: AbortSignal,
 ): ProductSearchFn {
-  return async (term, locationId, limit) => {
-    const options: ProductSearchOptions = {
-      params: {
-        query: {
-          "filter.term": term,
-          "filter.locationId": locationId,
-          "filter.limit": limit,
-        },
-      },
-    };
-
-    if (signal) {
-      options.signal = signal;
-    }
-
-    const apiResult = await fromApiResponse(
-      () => productClient.GET("/v1/products", options),
-      `search weekly deals for "${term}"`,
+  return (term, locationId, limit) =>
+    Effect.runPromise(
+      productClient
+        .GET(
+          "/v1/products",
+          {
+            params: {
+              query: {
+                "filter.term": term,
+                "filter.locationId": locationId,
+                "filter.limit": limit,
+              },
+            },
+          },
+          `search weekly deals for "${term}"`,
+        )
+        .pipe(
+          Effect.map((value) => value.data ?? []),
+          abortWith(signal),
+        ),
     );
-
-    return Result.match(apiResult, {
-      onSuccess: (value) => value.data ?? [],
-      onFailure: (error) => {
-        throw new AppErrorException(error);
-      },
-    });
-  };
 }

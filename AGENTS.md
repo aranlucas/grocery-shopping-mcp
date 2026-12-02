@@ -24,6 +24,6 @@ Prefer a maintained library, starting with the ones already installed, over hand
 
 ## Errors
 
-- Adapters (D1/KV/Durable Object stores, Kroger clients) throw; a typed failure throws `AppErrorException`.
-- Tools and services wrap adapter calls in `safeStorage` / `fromApiResponse` to get Effect `Result`s, and return `toMcpError` at the MCP boundary.
+- Adapters return Effects: store ports return `StoreEffect`, Kroger clients `Effect<T, AppError>`. Typed failures are the tagged `AppError` classes in `src/errors.ts`; Promise or throwing code (`CartStore`, domain helpers) throws them directly.
+- Tools pipe store calls through `storage(op)` (`tryStorage` for a Promise API, `orAppError` for a custom message) and fail with the `AppError`; `registerTool` converts it with `toMcpError` at the MCP boundary.
 - An `AppError` message is model-facing: name the operation and the recovery step, and pass the raw exception or upstream payload as `cause`/`detail`. `toMcpError` logs and reports that diagnostic server-side.

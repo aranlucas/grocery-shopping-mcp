@@ -1,4 +1,5 @@
-import { Result } from "effect";
+import { Effect } from "effect";
+import type { QfcDealsApiResponse } from "../services/weekly-deals/schema.js";
 import { WEEKLY_DEALS_FETCH } from "../services/weekly-deals/service.js";
 import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
 
@@ -8,22 +9,28 @@ import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
 const MEAL_PLANNING_DEAL_LIMIT = 10;
 
 /** Optional context: a deal outage must not discard the shopper's pantry context. */
-export async function getMealPlanningDeals(
+export function getMealPlanningDeals(
   loadWeeklyDeals: WeeklyDealsLoader,
   storeId?: string,
-): Promise<string> {
+): Effect.Effect<string> {
   // Share the default get_weekly_deals cache and fetch limits; only the summary is smaller.
-  const result = await loadWeeklyDeals({
+  return loadWeeklyDeals({
     storeId,
     ...WEEKLY_DEALS_FETCH,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  }).pipe(
+    Effect.match({
+      onSuccess: ({ data, cacheState }) => formatMealPlanningDeals(data, cacheState),
+      onFailure: (error) =>
+        `\nWeekly deals unavailable: ${error.message}\nContinue with pantry context; use get_weekly_deals to retry.`,
+    }),
+  );
+}
 
-  if (Result.isFailure(result)) {
-    return `\nWeekly deals unavailable: ${result.failure.message}\nContinue with pantry context; use get_weekly_deals to retry.`;
-  }
-
-  const { data, cacheState } = result.success;
+function formatMealPlanningDeals(
+  data: QfcDealsApiResponse,
+  cacheState: "miss" | "fresh" | "stale",
+) {
   const deals = data.deals.slice(0, MEAL_PLANNING_DEAL_LIMIT);
 
   const parts = [

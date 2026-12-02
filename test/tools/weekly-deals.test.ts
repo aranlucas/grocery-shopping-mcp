@@ -19,8 +19,9 @@ import {
 import type { PreferredLocation } from "@/domain/shopping.js";
 import type { KvLike } from "@/utils/kv.js";
 import type { PreferredLocationStore } from "@/utils/shopping-store.js";
+import { fromPromises } from "@test/promise-ports.js";
 
-import { AppErrorException, authError } from "@/errors.js";
+import { authError } from "@/errors.js";
 import { formatWeeklyDealsToolResponse, registerWeeklyDealsTools } from "@/tools/weekly-deals.js";
 import {
   addWeeklyDealsWarning as addCacheWarning,
@@ -492,11 +493,11 @@ function makeWeeklyDealsContext(
 
   const productClient = createProductClient(async () => Response.json({ data: [] }));
 
-  const preferredLocationStore: PreferredLocationStore = {
+  const preferredLocationStore = fromPromises<PreferredLocationStore>({
     get: async () => preferredLocation,
     set: async () => {},
     delete: async () => {},
-  };
+  });
 
   const weeklyDealsCache = createWeeklyDealsCache(kv);
 
@@ -687,9 +688,7 @@ describe("get_weekly_deals handler", () => {
   });
 
   it("preserves an upstream auth failure when no stale cache exists", async () => {
-    mockGetQfcWeeklyDeals.mockRejectedValue(
-      new AppErrorException(authError("Kroger authentication expired.")),
-    );
+    mockGetQfcWeeklyDeals.mockRejectedValue(authError("Kroger authentication expired."));
     const { kv } = makeKV();
 
     registerWeeklyDealsForTest(makeWeeklyDealsContext(kv));

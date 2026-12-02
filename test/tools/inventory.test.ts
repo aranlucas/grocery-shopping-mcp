@@ -1,4 +1,5 @@
 import { Result, Schema } from "effect";
+import type { PromisePort } from "@test/promise-ports.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ShoppingStore } from "@/utils/shopping-store.js";
@@ -163,7 +164,7 @@ describe("inventory and profile tools", () => {
       // Milk bought every ~10 days, but the most recent purchase was 30 days
       // ago — well past due.
       const storage = makeStorage({
-        orderHistory: strictFake<ShoppingStore["orderHistory"]>({
+        orderHistory: strictFake<PromisePort<ShoppingStore>["orderHistory"]>({
           getRecent: async () => [
             {
               orderId: "o3",
@@ -200,7 +201,7 @@ describe("inventory and profile tools", () => {
       const soon = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
 
       const storage = makeStorage({
-        preferredLocation: strictFake<ShoppingStore["preferredLocation"]>({
+        preferredLocation: strictFake<PromisePort<ShoppingStore>["preferredLocation"]>({
           get: async () => ({
             locationId: "70500034",
             locationName: "QFC Broadway",
@@ -210,7 +211,7 @@ describe("inventory and profile tools", () => {
           }),
           set: async () => {},
         }),
-        pantry: strictFake<ShoppingStore["pantry"]>({
+        pantry: strictFake<PromisePort<ShoppingStore>["pantry"]>({
           getAll: async () => [
             {
               productName: "Milk",
@@ -231,10 +232,10 @@ describe("inventory and profile tools", () => {
             },
           ],
         }),
-        equipment: strictFake<ShoppingStore["equipment"]>({
+        equipment: strictFake<PromisePort<ShoppingStore>["equipment"]>({
           getAll: async () => [{ equipmentName: "Dutch oven", category: "Cooking", addedAt: "" }],
         }),
-        orderHistory: strictFake<ShoppingStore["orderHistory"]>({
+        orderHistory: strictFake<PromisePort<ShoppingStore>["orderHistory"]>({
           getRecent: async () => [
             {
               orderId: "o1",

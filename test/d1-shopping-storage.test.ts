@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
 import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
+import { toPromises } from "@test/promise-ports.js";
 
 beforeAll(ensureShoppingSchema);
 
@@ -13,7 +14,7 @@ function listItems(from: number, count: number) {
 }
 
 async function shopper() {
-  return createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());
+  return toPromises(createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID()));
 }
 
 describe("D1 shopping storage", () => {

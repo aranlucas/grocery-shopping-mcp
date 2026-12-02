@@ -4,6 +4,7 @@ import { aggregateMealPlan, type MealPlanDraft } from "@/domain/meal-plan.js";
 import { createD1MealPlanStore } from "@/utils/d1-meal-plan-storage.js";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
 import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
+import { toPromises } from "@test/promise-ports.js";
 
 beforeAll(ensureShoppingSchema);
 
@@ -12,8 +13,8 @@ async function shopper() {
   const userId = crypto.randomUUID();
 
   return {
-    plans: createD1MealPlanStore(db, userId),
-    lists: createD1ShoppingStore(db, userId).shoppingList,
+    plans: toPromises(createD1MealPlanStore(db, userId)),
+    lists: toPromises(createD1ShoppingStore(db, userId).shoppingList),
   };
 }
 

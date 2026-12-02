@@ -1,17 +1,18 @@
 import type { PreferredLocation } from "@/domain/shopping.js";
+import { fromPromises } from "@test/promise-ports.js";
 import { strictFake } from "@test/strict-fake.js";
 import { describe, expect, it, vi } from "vitest";
-import { Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 import type { Props } from "@/utils/request-identity.js";
 
-import { AppErrorException, apiError, authError } from "@/errors.js";
-import { KrogerTokenExpiredError } from "@/services/kroger/client.js";
+import { apiError, authError } from "@/errors.js";
 import type { PreferredLocationStore } from "@/utils/shopping-store.js";
-import { fromApiResponse, safeStorage } from "@/utils/result.js";
+import type { PromisePort } from "@test/promise-ports.js";
+import { tryStorage } from "@/utils/result.js";
 import { parseAuthenticatedProps } from "@/utils/request-identity.js";
 import { safeJsonParse, safeJsonParseWithSchema } from "@/utils/json.js";
-import { safeResolveLocationId } from "@/utils/resolve-location.js";
+import { resolveLocation } from "@/utils/resolve-location.js";
 import { toMcpError } from "@/utils/mcp-result.js";
 
 type AuthTestState = { context: unknown };
@@ -96,121 +97,6 @@ describe("safeJsonParseWithSchema", () => {
   });
 });
 
-// --- fromApiResponse ---
-
-describe("fromApiResponse", () => {
-  it("keeps synchronous adapter throws out of the model-facing message", async () => {
-    const cause = new Error("adapter failed before fetch");
-
-    const result = await fromApiResponse(() => {
-      throw cause;
-    }, "read product");
-
-    const error = Result.getOrThrow(Result.flip(result));
-    expect(error).toMatchObject({ type: "NETWORK_ERROR", cause });
-    expect(error.message).toContain("read product");
-    expect(error.message).not.toContain("adapter failed");
-  });
-
-  it("preserves typed adapter errors for synchronous and asynchronous failures", async () => {
-    const failure = authError("Reconnect the grocery account.");
-
-    const sync = await fromApiResponse(() => {
-      throw new AppErrorException(failure);
-    }, "read product");
-
-    const async = await fromApiResponse(
-      () => Promise.reject(new AppErrorException(failure)),
-      "read product",
-    );
-
-    expect(Result.getOrThrow(Result.flip(sync))).toBe(failure);
-    expect(Result.getOrThrow(Result.flip(async))).toBe(failure);
-  });
-
-  it("returns Ok when data present", async () => {
-    const result = await fromApiResponse(
-      Promise.resolve({
-        data: { items: [1, 2, 3] },
-        error: undefined,
-        response: new Response(null, { status: 200 }),
-      }),
-      "test api",
-    );
-
-    expect(Result.isSuccess(result)).toBe(true);
-    expect(Result.getOrThrow(result)).toEqual({ items: [1, 2, 3] });
-  });
-
-  it("returns Ok with undefined data for 204 No Content", async () => {
-    const result = await fromApiResponse(
-      Promise.resolve({
-        data: undefined,
-        error: undefined,
-        response: new Response(null, { status: 204 }),
-      }),
-      "test api",
-    );
-
-    expect(Result.isSuccess(result)).toBe(true);
-    expect(Result.getOrThrow(result)).toBeUndefined();
-  });
-
-  it("returns Err when error present", async () => {
-    const result = await fromApiResponse(
-      Promise.resolve({
-        data: undefined,
-        error: { message: "bad request" },
-        response: new Response(null, { status: 400 }),
-      }),
-      "test api",
-    );
-
-    expect(Result.isFailure(result)).toBe(true);
-    const error = Result.getOrThrow(Result.flip(result));
-    expect(error.type).toBe("API_ERROR");
-    expect(error.message).toContain("test api");
-    expect(error.type === "API_ERROR" && error.status).toBe(400);
-  });
-
-  it("returns Err when response is not ok", async () => {
-    const result = await fromApiResponse(
-      Promise.resolve({
-        data: undefined,
-        error: undefined,
-        response: new Response(null, { status: 500 }),
-      }),
-      "test api",
-    );
-
-    expect(Result.isFailure(result)).toBe(true);
-    const error = Result.getOrThrow(Result.flip(result));
-    expect(error.type).toBe("API_ERROR");
-    expect(error.type === "API_ERROR" && error.status).toBe(500);
-  });
-
-  it("keeps a rejected request's raw text out of the model-facing message", async () => {
-    const result = await fromApiResponse(Promise.reject("socket hang up at 10.0.0.4"), "test api");
-
-    const error = Result.getOrThrow(Result.flip(result));
-    expect(error).toMatchObject({ type: "NETWORK_ERROR", cause: "socket hang up at 10.0.0.4" });
-    expect(error.message).toContain("test api");
-    expect(error.message).not.toContain("10.0.0.4");
-  });
-
-  it("preserves Kroger expired-token rejections as auth errors", async () => {
-    const result = await fromApiResponse(
-      Promise.reject(new KrogerTokenExpiredError("Kroger access token has expired. Reconnect.")),
-      "search products",
-    );
-
-    expect(Result.isFailure(result)).toBe(true);
-    const error = Result.getOrThrow(Result.flip(result));
-    expect(error.type).toBe("AUTH_ERROR");
-    expect(error.message).toBe("Kroger access token has expired. Reconnect.");
-  });
-});
-
 // --- getProps ---
 
 describe("getProps", () => {
@@ -292,28 +178,37 @@ describe("getProps", () => {
   });
 });
 
-// --- safeResolveLocationId ---
+// --- resolveLocation ---
+
+type PreferredLocationFake = PromisePort<PreferredLocationStore>;
 
 function makeMockUserStorage(preferredLocation: PreferredLocation | null = null) {
   return {
     preferredLocation: {
-      get: vi.fn<PreferredLocationStore["get"]>().mockResolvedValue(preferredLocation),
-      set: vi.fn<PreferredLocationStore["set"]>(async () => {}),
-      delete: vi.fn<PreferredLocationStore["delete"]>(async () => {}),
+      get: vi.fn<PreferredLocationFake["get"]>().mockResolvedValue(preferredLocation),
+      set: vi.fn<PreferredLocationFake["set"]>(async () => {}),
+      delete: vi.fn<PreferredLocationFake["delete"]>(async () => {}),
     },
   };
 }
 
-describe("safeResolveLocationId", () => {
+function resolve(preferredLocation: PreferredLocationFake, locationId?: string) {
+  return Effect.runPromise(
+    Effect.result(resolveLocation(fromPromises(preferredLocation), locationId)),
+  );
+}
+
+describe("resolveLocation", () => {
   const mockStorage = makeMockUserStorage;
 
   it("returns Ok with provided locationId without touching storage", async () => {
     const storage = mockStorage();
 
-    const result = await safeResolveLocationId(storage.preferredLocation, "70500847");
+    const result = await resolve(storage.preferredLocation, "70500847");
 
     expect(Result.isSuccess(result)).toBe(true);
     expect(Result.getOrThrow(result)).toEqual({ locationId: "70500847" });
+    expect(storage.preferredLocation.get).not.toHaveBeenCalled();
   });
 
   it("falls back to preferred location from storage when no locationId provided", async () => {
@@ -325,7 +220,7 @@ describe("safeResolveLocationId", () => {
       setAt: "2026-01-01",
     });
 
-    const result = await safeResolveLocationId(storage.preferredLocation);
+    const result = await resolve(storage.preferredLocation);
     expect(Result.isSuccess(result)).toBe(true);
     expect(Result.getOrThrow(result)).toEqual({
       locationId: "70500847",
@@ -335,38 +230,40 @@ describe("safeResolveLocationId", () => {
 
   it("returns NOT_FOUND error when no location provided and no preferred location set", async () => {
     const storage = mockStorage(null);
-    const result = await safeResolveLocationId(storage.preferredLocation);
+    const result = await resolve(storage.preferredLocation);
     expect(Result.isFailure(result)).toBe(true);
     const error = Result.getOrThrow(Result.flip(result));
-    expect(error.type).toBe("NOT_FOUND");
+    expect(error._tag).toBe("NotFoundError");
     expect(error.message).toContain("No location specified");
   });
 
   it("returns STORAGE_ERROR when storage read fails", async () => {
-    const storage = {
-      preferredLocation: strictFake<PreferredLocationStore>({
-        get: vi.fn<PreferredLocationStore["get"]>().mockRejectedValue(new Error("KV unavailable")),
-      }),
-    };
+    const preferredLocation = strictFake<PreferredLocationFake>({
+      get: vi.fn<PreferredLocationFake["get"]>().mockRejectedValue(new Error("KV unavailable")),
+    });
 
-    const result = await safeResolveLocationId(storage.preferredLocation);
+    const result = await resolve(preferredLocation);
     expect(Result.isFailure(result)).toBe(true);
     const error = Result.getOrThrow(Result.flip(result));
-    expect(error.type).toBe("STORAGE_ERROR");
+    expect(error._tag).toBe("StorageError");
     expect(error.message).not.toContain("KV unavailable");
   });
 });
 
-// --- safeStorage ---
+// --- tryStorage ---
 
-describe("safeStorage", () => {
+function settle<A>(operation: string, run: () => PromiseLike<A>) {
+  return Effect.runPromise(Effect.result(tryStorage(operation, run)));
+}
+
+describe("tryStorage", () => {
   it("captures a synchronous throw", async () => {
-    const result = await safeStorage(() => {
+    const result = await settle("read", () => {
       throw new Error("sync failure");
-    }, "read");
+    });
 
     expect(Result.getOrThrow(Result.flip(result))).toMatchObject({
-      type: "STORAGE_ERROR",
+      _tag: "StorageError",
       message: "Could not read. Retry shortly.",
     });
   });
@@ -374,9 +271,9 @@ describe("safeStorage", () => {
   it("preserves typed adapter failures", async () => {
     const failure = authError("Reconnect the MCP server.");
 
-    const result = await safeStorage(() => {
-      throw new AppErrorException(failure);
-    }, "read");
+    const result = await settle("read", () => {
+      throw failure;
+    });
 
     expect(Result.getOrThrow(Result.flip(result))).toBe(failure);
     expect(toMcpError(Result.getOrThrow(Result.flip(result)))).toMatchObject({
@@ -389,10 +286,10 @@ describe("safeStorage", () => {
   it("names the operation and keeps the raw failure as a server-side cause", async () => {
     const cause = new Error("D1_ERROR: no such table: pantry_items");
 
-    const result = await safeStorage(() => Promise.reject(cause), "save pantry");
+    const result = await settle("save pantry", () => Promise.reject(cause));
 
     const error = Result.getOrThrow(Result.flip(result));
-    expect(error).toMatchObject({ type: "STORAGE_ERROR", cause });
+    expect(error).toMatchObject({ _tag: "StorageError", cause });
     expect(error.message).toContain("save pantry");
     expect(error.message).not.toContain("pantry_items");
   });

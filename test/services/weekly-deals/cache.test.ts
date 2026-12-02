@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Effect, Result } from "effect";
 import { memoryKv } from "@test/memory-kv.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -17,8 +17,8 @@ describe("createWeeklyDealsCache", () => {
   it("turns an absent KV binding into a miss and a no-op write", async () => {
     const cache = createWeeklyDealsCache(null);
 
-    const read = await cache.read("weekly-deals");
-    const write = await cache.write("weekly-deals", weeklyDeals);
+    const read = await Effect.runPromise(Effect.result(cache.read("weekly-deals")));
+    const write = await Effect.runPromise(Effect.result(cache.write("weekly-deals", weeklyDeals)));
 
     expect(Result.getOrThrow(read)).toEqual({ kind: "miss" });
     expect(Result.isSuccess(write)).toBe(true);
@@ -39,8 +39,8 @@ describe("createWeeklyDealsCache", () => {
       pageLimit: 2,
     });
 
-    const write = await cache.write(key, weeklyDeals);
-    const read = await cache.read(key);
+    const write = await Effect.runPromise(Effect.result(cache.write(key, weeklyDeals)));
+    const read = await Effect.runPromise(Effect.result(cache.read(key)));
 
     expect(Result.isSuccess(write)).toBe(true);
     expect(Result.getOrThrow(read)).toMatchObject({
@@ -54,7 +54,9 @@ describe("createWeeklyDealsCache", () => {
   it("treats malformed values as misses at the adapter boundary", async () => {
     const kv = memoryKv(new Map([["bad-entry", "not-json"]]));
 
-    const result = await createWeeklyDealsCache(kv).read("bad-entry");
+    const result = await Effect.runPromise(
+      Effect.result(createWeeklyDealsCache(kv).read("bad-entry")),
+    );
 
     expect(Result.getOrThrow(result)).toEqual({ kind: "miss" });
   });

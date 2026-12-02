@@ -213,5 +213,3 @@ export function registerEffectAppTool<S extends Schema.ConstraintDecoder<unknown
     program,
   );
 }
-
-export const registerEffectTool = registerEffectAppTool;

@@ -1,13 +1,20 @@
 import * as Sentry from "@sentry/cloudflare";
 
-import { type AppError, errorDiagnostics, formatAppError, errorRecovery } from "../errors.js";
+import {
+  type AppError,
+  type AppErrorCode,
+  errorCode,
+  errorDiagnostics,
+  formatAppError,
+  errorRecovery,
+} from "../errors.js";
 
 type McpToolResult = {
   content: Array<{ type: "text"; text: string }>;
   isError?: true;
   structuredContent?: {
     error: {
-      code: AppError["type"];
+      code: AppErrorCode;
       message: string;
       recovery: ReturnType<typeof errorRecovery>;
     };
@@ -16,11 +23,12 @@ type McpToolResult = {
 
 export function toMcpError(error: AppError): McpToolResult {
   const diagnostics = errorDiagnostics(error);
+  const code = errorCode(error);
 
   if (diagnostics !== undefined) {
-    console.error(`${error.type}: ${error.message}`, diagnostics);
+    console.error(`${code}: ${error.message}`, diagnostics);
     Sentry.captureException(diagnostics instanceof Error ? diagnostics : new Error(error.message), {
-      tags: { errorType: error.type },
+      tags: { errorType: code },
       extra: diagnostics instanceof Error ? undefined : { diagnostics },
     });
   }
@@ -30,7 +38,7 @@ export function toMcpError(error: AppError): McpToolResult {
     isError: true as const,
     structuredContent: {
       error: {
-        code: error.type,
+        code,
         message: error.message,
         recovery: errorRecovery(error),
       },

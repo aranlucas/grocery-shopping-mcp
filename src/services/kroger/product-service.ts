@@ -1,11 +1,10 @@
-import { Result } from "effect";
+import { Effect } from "effect";
 
 import type { AppError } from "../../errors.js";
 import type { KrogerClients } from "./client.js";
 import type { components as ProductComponents } from "./product.js";
 
 import { notFoundError, validationError } from "../../errors.js";
-import { fromApiResponse } from "../../utils/result.js";
 
 import {
   MAX_CATALOG_REQUESTS,
@@ -15,9 +14,11 @@ import {
   mapCatalogRequests,
 } from "./catalog-workload.js";
 import {
+  notifyProgress,
   searchProductsForTerms,
   type ProductSearchResult,
   type ProductSearchOptions,
+  type SearchProgress,
 } from "./search.js";
 
 type ResolvedProducts = { results: ProductSearchResult[]; exactUpcs: Set<string> };
@@ -32,39 +33,35 @@ type Product = ProductComponents["schemas"]["products.productModel"];
 export class ProductService {
   constructor(private productClient: KrogerClients["productClient"]) {}
 
-  getProduct(upc: string, locationId?: string): Promise<Result.Result<Product, AppError>> {
+  getProduct(upc: string, locationId?: string): Effect.Effect<Product, AppError> {
     const queryParams: Record<string, string> = {};
 
     if (locationId) {
       queryParams["filter.locationId"] = locationId;
     }
 
-    return fromApiResponse(
-      () =>
-        this.productClient.GET("/v1/products/{id}", {
-          params: { path: { id: upc }, query: queryParams },
-        }),
-      "get product details",
-    ).then(
-      Result.flatMap((data) => {
-        const product = data?.data;
-
-        if (!product) {
-          return Result.fail(notFoundError(`No information found for UPC: ${upc}`));
-        }
-
-        return Result.succeed(product);
-      }),
-    );
+    return this.productClient
+      .GET(
+        "/v1/products/{id}",
+        { params: { path: { id: upc }, query: queryParams } },
+        "get product details",
+      )
+      .pipe(
+        Effect.flatMap((data) =>
+          data?.data
+            ? Effect.succeed(data.data)
+            : Effect.fail(notFoundError(`No information found for UPC: ${upc}`)),
+        ),
+      );
   }
 
-  async resolveProducts(
+  resolveProducts(
     terms: string[],
     params: ProductSearchOptions,
-    onComplete?: (completed: number, total: number) => Promise<void> | void,
-  ): Promise<Result.Result<ResolvedProducts, AppError>> {
+    onComplete?: SearchProgress,
+  ): Effect.Effect<ResolvedProducts, AppError> {
     if (terms.length > MAX_CATALOG_REQUESTS) {
-      return Result.fail(
+      return Effect.fail(
         validationError(
           `Maximum ${MAX_CATALOG_REQUESTS} product requests per call. Split the request into smaller batches.`,
         ),
@@ -74,64 +71,62 @@ export class ProductService {
     const normalized = terms.map(normalizeProductTerm);
 
     if (normalized.filter((term) => !isUpcTerm(term)).length > MAX_TEXT_TERMS) {
-      return Result.fail(validationError(`Maximum ${MAX_TEXT_TERMS} text search terms per call.`));
+      return Effect.fail(validationError(`Maximum ${MAX_TEXT_TERMS} text search terms per call.`));
     }
 
     const uniqueTerms = [...new Set(normalized)];
     const exactUpcs = new Set(uniqueTerms.filter(isUpcTerm));
     let completed = 0;
 
-    const results = await mapCatalogRequests(uniqueTerms, async (term, index) => {
+    const resolve = (term: string, index: number): Effect.Effect<ProductSearchResult> => {
       const request = { requestId: `product_${index}`, term };
-      let result: ProductSearchResult;
 
       if (exactUpcs.has(term)) {
-        result = Result.match(await this.getProduct(term, params.locationId), {
-          onSuccess: (product) => ({
-            ...request,
-            status: "success" as const,
-            products: [product],
+        return this.getProduct(term, params.locationId).pipe(
+          Effect.match({
+            onSuccess: (product): ProductSearchResult => ({
+              ...request,
+              status: "success",
+              products: [product],
+            }),
+            onFailure: (error): ProductSearchResult => ({ ...request, status: "failed", error }),
           }),
-          onFailure: (error) => ({ ...request, status: "failed" as const, error }),
-        });
-      } else {
-        [result] = await searchProductsForTerms(this.productClient, [request], params);
+        );
       }
 
-      completed++;
+      return searchProductsForTerms(this.productClient, [request], params).pipe(
+        Effect.map(([result]) => result),
+      );
+    };
 
-      try {
-        await onComplete?.(completed, uniqueTerms.length);
-      } catch (cause) {
-        console.warn("Search progress notification failed:", cause);
-      }
+    return mapCatalogRequests(uniqueTerms, (term, index) =>
+      resolve(term, index).pipe(
+        Effect.tap(() => {
+          completed++;
 
-      return result;
-    });
-
-    return Result.succeed({ results, exactUpcs });
+          return notifyProgress(onComplete, completed, uniqueTerms.length);
+        }),
+      ),
+    ).pipe(Effect.map((results) => ({ results, exactUpcs })));
   }
 
-  async enrichProductNames(
+  enrichProductNames(
     upcs: string[],
     locationId?: string,
-  ): Promise<Result.Result<Array<string | null>, AppError>> {
+  ): Effect.Effect<Array<string | null>, AppError> {
     const normalized = upcs.map((upc) => upc.trim().padStart(13, "0"));
 
-    const resolved = await this.resolveProducts(normalized, {
-      locationId,
-      limitPerTerm: 1,
-    });
+    return this.resolveProducts(normalized, { locationId, limitPerTerm: 1 }).pipe(
+      Effect.map(({ results }) => {
+        const names = new Map(
+          results.map((result) => [
+            result.term,
+            result.status === "success" ? (result.products[0]?.description ?? null) : null,
+          ]),
+        );
 
-    return Result.map(resolved, ({ results }) => {
-      const names = new Map(
-        results.map((result) => [
-          result.term,
-          result.status === "success" ? (result.products[0]?.description ?? null) : null,
-        ]),
-      );
-
-      return normalized.map((upc) => names.get(upc) ?? null);
-    });
+        return normalized.map((upc) => names.get(upc) ?? null);
+      }),
+    );
   }
 }

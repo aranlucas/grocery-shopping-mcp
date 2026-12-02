@@ -1,7 +1,7 @@
 import { CoercedNumber, strictStruct } from "../utils/schema.js";
 import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
-import { Schema, Effect, Result } from "effect";
+import { Schema, Effect } from "effect";
 
 import type { OrderRecord } from "../domain/shopping.js";
 import type { OrderHistoryStore, PreferredLocationStore } from "../utils/shopping-store.js";
@@ -9,7 +9,7 @@ import type { OrderHistoryStore, PreferredLocationStore } from "../utils/shoppin
 import { appResult } from "../app-results.js";
 import { formatShoppingListItemCompact } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
-import { safeStorage } from "../utils/result.js";
+import { storage } from "../utils/result.js";
 import { validationError } from "../errors.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { MAX_ITEM_BATCH, storeIdSchema, upcSchema } from "../domain/shopping-schemas.js";
@@ -83,13 +83,12 @@ export function registerOrderTools(
 
         const locationId =
           storeId ??
-          (yield* Effect.promise(() =>
-            safeStorage(() => preferredLocation.get(), "fetch preferred store").then(
-              Result.match({
-                onSuccess: (store) => store?.locationId,
-                onFailure: () => null,
-              }),
-            ),
+          (yield* preferredLocation.get().pipe(
+            storage("fetch preferred store"),
+            Effect.match({
+              onSuccess: (store) => store?.locationId,
+              onFailure: () => null,
+            }),
           ));
 
         const orderId = requestedOrderId ?? `ORD-${crypto.randomUUID()}`;
@@ -110,15 +109,7 @@ export function registerOrderTools(
           notes,
         };
 
-        const result = yield* Effect.promise(() =>
-          safeStorage(() => orderHistory.add(order), "record order"),
-        );
-
-        if (Result.isFailure(result)) {
-          return yield* Effect.fail(result.failure);
-        }
-
-        const { record, created } = result.success;
+        const { record, created } = yield* orderHistory.add(order).pipe(storage("record order"));
 
         if (!created && JSON.stringify(record.items) !== JSON.stringify(items)) {
           return yield* Effect.fail(

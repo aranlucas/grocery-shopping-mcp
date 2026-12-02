@@ -81,7 +81,7 @@
     "eslint/no-underscore-dangle": [
       "error",
       {
-        "allow": ["_meta", "_unsafeUnwrap", "_unsafeUnwrapErr"]
+        "allow": ["_meta", "_tag", "_unsafeUnwrap", "_unsafeUnwrapErr"]
       }
     ],
     "react-perf/jsx-no-new-function-as-prop": "error",
@@ -109,6 +109,10 @@
   },
   "overrides": [
     {
+      "files": ["src/errors.ts"],
+      "rules": { "eslint/max-classes-per-file": "off" }
+    },
+    {
       "files": [
         "src/domain/meal-plan.ts",
         "src/tools/meal-plan.ts",
@@ -119,7 +123,7 @@
       "rules": { "eslint/complexity": ["error", { "max": 9, "variant": "classic" }] }
     },
     {
-      "files": ["test/strict-fake.ts"],
+      "files": ["test/strict-fake.ts", "test/promise-ports.ts"],
       "rules": {
         "anti-slop/no-runtime-typeof": [
           "error",
@@ -236,7 +240,7 @@
       }
     },
     {
-      "files": ["test/utils/result.test.ts", "test/utils/request-timeout.test.ts"],
+      "files": ["test/services/kroger/client.test.ts", "test/utils/request-timeout.test.ts"],
       "rules": {
         "eslint/prefer-promise-reject-errors": "off",
         "typescript/prefer-promise-reject-errors": "off"

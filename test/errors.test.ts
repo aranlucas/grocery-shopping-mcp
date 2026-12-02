@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { apiError, formatAppError, networkError, storageError } from "@/errors.js";
+import {
+  ApiError,
+  apiError,
+  formatAppError,
+  NetworkError,
+  networkError,
+  StorageError,
+  storageError,
+} from "@/errors.js";
 
 describe("error constructors", () => {
   describe("apiError", () => {
     it("creates ApiError with object detail and status", () => {
       const e = apiError("api failed", { status: 500 }, 500);
-      expect(e).toEqual({
-        type: "API_ERROR",
-        message: "api failed",
-        detail: { status: 500 },
-        status: 500,
-      });
+      expect(e).toEqual(
+        new ApiError({
+          message: "api failed",
+          detail: { status: 500 },
+          status: 500,
+        }),
+      );
     });
 
     it("stores a string detail as-is", () => {
@@ -36,11 +45,12 @@ describe("error constructors", () => {
     it("creates StorageError with an Error cause", () => {
       const cause = new Error("kv failed");
       const e = storageError("storage issue", cause);
-      expect(e).toEqual({
-        type: "STORAGE_ERROR",
-        message: "storage issue",
-        cause,
-      });
+      expect(e).toEqual(
+        new StorageError({
+          message: "storage issue",
+          cause,
+        }),
+      );
     });
   });
 
@@ -48,11 +58,12 @@ describe("error constructors", () => {
     it("creates NetworkError with an Error cause", () => {
       const cause = new Error("net");
       const e = networkError("timeout", cause);
-      expect(e).toEqual({
-        type: "NETWORK_ERROR",
-        message: "timeout",
-        cause,
-      });
+      expect(e).toEqual(
+        new NetworkError({
+          message: "timeout",
+          cause,
+        }),
+      );
     });
   });
 });

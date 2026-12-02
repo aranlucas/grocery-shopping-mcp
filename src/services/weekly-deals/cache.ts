@@ -1,5 +1,4 @@
 import { Effect, Result } from "effect";
-import { runResult } from "../../utils/result.js";
 
 import type { AppError } from "../../errors.js";
 import type { KvLike } from "../../utils/kv.js";
@@ -34,8 +33,8 @@ export type CacheReadResult =
  * cache object whose missing-binding behavior is a normal cache miss.
  */
 export interface WeeklyDealsCache {
-  read(key: string): Promise<Result.Result<CacheReadResult, AppError>>;
-  write(key: string, data: QfcDealsApiResponse): Promise<Result.Result<void, AppError>>;
+  read(key: string): Effect.Effect<CacheReadResult, AppError>;
+  write(key: string, data: QfcDealsApiResponse): Effect.Effect<void, AppError>;
 }
 
 export function buildWeeklyDealsCacheKey(params: WeeklyDealsCacheParams): string {
@@ -62,36 +61,34 @@ export function parseWeeklyDealsCacheEntry(raw: string | null): WeeklyDealsCache
 export function readWeeklyDealsCache(
   kv: KvLike,
   key: string,
-): Promise<Result.Result<CacheReadResult, AppError>> {
-  return runResult(
-    Effect.tryPromise({
-      try: () => kv.get(key),
-      catch: (error) =>
-        storageError(
-          `Failed to read cache: ${error instanceof Error ? error.message : String(error)}`,
-          error,
-        ),
-    }).pipe(
-      Effect.map((raw) => {
-        const entry = parseWeeklyDealsCacheEntry(raw);
+): Effect.Effect<CacheReadResult, AppError> {
+  return Effect.tryPromise({
+    try: () => kv.get(key),
+    catch: (error) =>
+      storageError(
+        `Failed to read cache: ${error instanceof Error ? error.message : String(error)}`,
+        error,
+      ),
+  }).pipe(
+    Effect.map((raw) => {
+      const entry = parseWeeklyDealsCacheEntry(raw);
 
-        if (!entry) {
-          return { kind: "miss" as const };
-        }
-
-        const now = Date.now();
-
-        if (now <= entry.freshUntil) {
-          return { kind: "fresh" as const, entry };
-        }
-
-        if (now <= entry.staleUntil) {
-          return { kind: "stale" as const, entry };
-        }
-
+      if (!entry) {
         return { kind: "miss" as const };
-      }),
-    ),
+      }
+
+      const now = Date.now();
+
+      if (now <= entry.freshUntil) {
+        return { kind: "fresh" as const, entry };
+      }
+
+      if (now <= entry.staleUntil) {
+        return { kind: "stale" as const, entry };
+      }
+
+      return { kind: "miss" as const };
+    }),
   );
 }
 
@@ -112,7 +109,7 @@ export function writeWeeklyDealsCache(
   kv: KvLike,
   key: string,
   data: QfcDealsApiResponse,
-): Promise<Result.Result<void, AppError>> {
+): Effect.Effect<void, AppError> {
   const now = Date.now();
   const eventEnd = getLatestCircularEndTime(data);
   const freshUntil = eventEnd ?? now + FALLBACK_FRESH_CACHE_MS;
@@ -128,23 +125,21 @@ export function writeWeeklyDealsCache(
 
   const expiration = Math.max(Math.ceil(staleUntil / 1000), Math.ceil(now / 1000) + 60);
 
-  return runResult(
-    Effect.tryPromise({
-      try: () => kv.put(key, JSON.stringify(entry), { expiration }),
-      catch: (error) =>
-        storageError(
-          `Cache write failed: ${error instanceof Error ? error.message : String(error)}`,
-          error,
-        ),
-    }),
-  );
+  return Effect.tryPromise({
+    try: () => kv.put(key, JSON.stringify(entry), { expiration }),
+    catch: (error) =>
+      storageError(
+        `Cache write failed: ${error instanceof Error ? error.message : String(error)}`,
+        error,
+      ),
+  });
 }
 
 export function createWeeklyDealsCache(kv: KvLike | null): WeeklyDealsCache {
   if (!kv) {
     return {
-      read: () => Promise.resolve(Result.succeed({ kind: "miss" as const })),
-      write: () => Promise.resolve(Result.succeed(undefined)),
+      read: () => Effect.succeed({ kind: "miss" as const }),
+      write: () => Effect.void,
     };
   }
 

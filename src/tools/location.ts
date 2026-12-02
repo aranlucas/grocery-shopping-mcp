@@ -1,7 +1,7 @@
 import { CoercedNumber, strictStruct } from "../utils/schema.js";
 import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
-import { Schema, Effect, Result } from "effect";
+import { Schema, Effect } from "effect";
 
 import type { PreferredLocation } from "../domain/shopping.js";
 import type { KrogerClients } from "../services/kroger/client.js";
@@ -16,8 +16,7 @@ import {
   formatStoreDetailMarkdown,
   formatStoreListMarkdown,
 } from "../utils/format-response.js";
-import { fromApiResponse, safeStorage } from "../utils/result.js";
-import { toMcpError } from "../utils/mcp-result.js";
+import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
 
@@ -101,7 +100,7 @@ export function registerLocationTools(
         const { storeId, zipCode, limit, chain } = input;
 
         if (storeId) {
-          return yield* Effect.promise(() => getStoreDetails(storeId));
+          return yield* getStoreDetails(storeId);
         }
 
         if (!zipCode || !/^\d{5}$/.test(zipCode)) {
@@ -119,21 +118,13 @@ export function registerLocationTools(
           queryParams["filter.chain"] = chain;
         }
 
-        const result = yield* Effect.promise(() =>
-          fromApiResponse(
-            () =>
-              locationClient.GET("/v1/locations", {
-                params: { query: queryParams },
-              }),
-            "search locations",
-          ).then(Result.map((data) => data?.data ?? [])),
+        const data = yield* locationClient.GET(
+          "/v1/locations",
+          { params: { query: queryParams } },
+          "search locations",
         );
 
-        if (Result.isFailure(result)) {
-          return yield* Effect.fail(result.failure);
-        }
-
-        const stores = result.success;
+        const stores = data?.data ?? [];
 
         return {
           content: [{ type: "text" as const, text: formatStoreListMarkdown(stores) }],
@@ -144,40 +135,35 @@ export function registerLocationTools(
       }),
   );
 
-  async function getStoreDetails(storeId: string) {
-    const result = await fromApiResponse(
-      () =>
-        locationClient.GET("/v1/locations/{locationId}", {
-          params: { path: { locationId: storeId } },
-        }),
-      "get location details",
-    ).then(
-      Result.flatMap((data) => {
-        const location = data?.data;
+  /** The store record for an 8-character storeId, or `NotFoundError`. */
+  function getLocation(storeId: string) {
+    return locationClient
+      .GET(
+        "/v1/locations/{locationId}",
+        { params: { path: { locationId: storeId } } },
+        "get location details",
+      )
+      .pipe(
+        Effect.flatMap((data) =>
+          data?.data
+            ? Effect.succeed(data.data)
+            : Effect.fail(notFoundError(`No information found for location ID: ${storeId}`)),
+        ),
+      );
+  }
 
-        if (!location) {
-          return Result.fail(notFoundError(`No information found for location ID: ${storeId}`));
-        }
-
-        return Result.succeed(location);
-      }),
+  function getStoreDetails(storeId: string) {
+    return getLocation(storeId).pipe(
+      Effect.map((location) => ({
+        content: [
+          {
+            type: "text" as const,
+            text: formatStoreDetailMarkdown(location),
+          },
+        ],
+        ...appResult("get_store", { store: compactLocation(location) }),
+      })),
     );
-
-    if (Result.isFailure(result)) {
-      return toMcpError(result.failure);
-    }
-
-    const location = result.success;
-
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: formatStoreDetailMarkdown(location),
-        },
-      ],
-      ...appResult("get_store", { store: compactLocation(location) }),
-    };
   }
 
   registerEffectAppTool(
@@ -202,60 +188,33 @@ export function registerLocationTools(
     },
     ({ storeId }) =>
       Effect.gen(function* () {
-        const result = yield* Effect.promise(() =>
-          fromApiResponse(
-            () =>
-              locationClient.GET("/v1/locations/{locationId}", {
-                params: { path: { locationId: storeId } },
-              }),
-            "get location details",
-          ).then((response) => {
-            if (Result.isFailure(response)) {
-              return Result.fail(response.failure);
-            }
+        const location = yield* getLocation(storeId);
 
-            const data = response.success;
+        const preferredLocation: PreferredLocation = {
+          locationId: location.locationId ?? "",
+          locationName: location.name ?? "",
+          address:
+            `${location.address?.addressLine1 ?? ""}, ${location.address?.city ?? ""}, ${location.address?.state ?? ""} ${location.address?.zipCode ?? ""}`.trim(),
+          chain: location.chain ?? "",
+          setAt: new Date().toISOString(),
+        };
 
-            const location = data?.data;
+        yield* preferredLocationStore
+          .set(preferredLocation)
+          .pipe(storage("save preferred location"));
 
-            if (!location) {
-              return Result.fail(notFoundError(`No information found for location ID: ${storeId}`));
-            }
-
-            const preferredLocation: PreferredLocation = {
-              locationId: location.locationId ?? "",
-              locationName: location.name ?? "",
-              address:
-                `${location.address?.addressLine1 ?? ""}, ${location.address?.city ?? ""}, ${location.address?.state ?? ""} ${location.address?.zipCode ?? ""}`.trim(),
-              chain: location.chain ?? "",
-              setAt: new Date().toISOString(),
-            };
-
-            return safeStorage(
-              () => preferredLocationStore.set(preferredLocation),
-              "save preferred location",
-            ).then(
-              Result.map(() =>
-                Object.assign(
-                  {
-                    content: [
-                      {
-                        type: "text" as const,
-                        text: `Preferred location set successfully:\n\n${formatPreferredLocationCompact(preferredLocation)}`,
-                      },
-                    ],
-                  },
-                  appResult("set_preferred_store", {
-                    store: preferredLocation,
-                    actionDetail: `Preferred store set to ${preferredLocation.locationName}`,
-                  }),
-                ),
-              ),
-            );
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Preferred location set successfully:\n\n${formatPreferredLocationCompact(preferredLocation)}`,
+            },
+          ],
+          ...appResult("set_preferred_store", {
+            store: preferredLocation,
+            actionDetail: `Preferred store set to ${preferredLocation.locationName}`,
           }),
-        );
-
-        return Result.isSuccess(result) ? result.success : toMcpError(result.failure);
+        };
       }),
   );
 }

@@ -21,25 +21,10 @@ export function normalizeProductTerm(term: string): string {
   return isUpcTerm(trimmed) ? trimmed.padStart(13, "0") : trimmed;
 }
 
-export function mapCatalogRequests<T, R>(
-  items: T[],
-  resolve: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const results: R[] = [];
-
-      for (let start = 0; start < items.length; start += CATALOG_CONCURRENCY) {
-        const batch = yield* Effect.forEach(
-          items.slice(start, start + CATALOG_CONCURRENCY),
-          (item, offset) => Effect.promise(() => resolve(item, start + offset)),
-          { concurrency: CATALOG_CONCURRENCY },
-        );
-
-        results.push(...batch);
-      }
-
-      return results;
-    }),
-  );
+/** Resolve catalog requests in input order with at most five in flight. */
+export function mapCatalogRequests<T, R, E, Env>(
+  items: ReadonlyArray<T>,
+  resolve: (item: T, index: number) => Effect.Effect<R, E, Env>,
+): Effect.Effect<R[], E, Env> {
+  return Effect.forEach(items, resolve, { concurrency: CATALOG_CONCURRENCY });
 }

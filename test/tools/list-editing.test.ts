@@ -1,4 +1,6 @@
-import { Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
+import type { PromisePort } from "@test/promise-ports.js";
+import { toPromises } from "@test/promise-ports.js";
 import { storageError } from "@/errors.js";
 import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
 import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
@@ -21,7 +23,7 @@ import {
   resetToolTestHarness,
 } from "@test/tools/tool-test-harness.js";
 
-type ListStore = ShoppingStore["shoppingList"];
+type ListStore = PromisePort<ShoppingStore>["shoppingList"];
 
 function registerShoppingListTools(fixture: ReturnType<typeof makeContext>) {
   registerShoppingListToolsImpl(fixture.server, fixture);
@@ -38,10 +40,9 @@ beforeAll(ensureShoppingSchema);
 
 async function setupEdit(items: ShoppingListItem[] = []) {
   const storage = makeStorage();
-  storage.shoppingList = createD1ShoppingStore(
-    await openTestShoppingDatabase(),
-    crypto.randomUUID(),
-  ).shoppingList;
+  storage.shoppingList = toPromises(
+    createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID()).shoppingList,
+  );
   const list = await storage.shoppingList.create({ name: "Weekly", items });
   const fixture = makeContext(storage, makeProductService({ "0001111042578": "Whole Milk" }));
   registerShoppingListTools(fixture);
@@ -218,7 +219,7 @@ describe("shopping list editing tools", () => {
     const fixture = makeContext();
     registerShoppingListTools(fixture);
 
-    const list = await fixture.shoppingList.create({
+    const list = await fixture.storage.shoppingList.create({
       name: "Weekly",
       items: [{ productName: "Milk", notes: "Whole", quantity: 2 }],
     });
@@ -230,7 +231,7 @@ describe("shopping list editing tools", () => {
     ).rejects.toThrow(/ucp/);
     const result = await update({ listId: list.id, change: [{ itemId, upc: "123" }] });
     expect(result.isError).toBe(false);
-    expect((await fixture.shoppingList.get(list.id))?.items).toEqual([
+    expect((await fixture.storage.shoppingList.get(list.id))?.items).toEqual([
       { ...list.items[0], id: itemId, upc: "0000000000123", notes: "Whole", quantity: 2 },
     ]);
   });
@@ -342,8 +343,8 @@ describe("shopping list editing tools", () => {
 
   it("preserves the list when a replacement UPC lookup fails", async () => {
     const { list, update, fixture, read } = await setupEdit([{ productName: "Milk", quantity: 1 }]);
-    vi.spyOn(fixture.productService, "enrichProductNames").mockResolvedValue(
-      Result.fail(storageError("Catalog unavailable")),
+    vi.spyOn(fixture.productService, "enrichProductNames").mockReturnValue(
+      Effect.fail(storageError("Catalog unavailable")),
     );
     const result = await update({ listId: list.id, remove: ["Milk"], add: [{ upc: "123" }] });
     expect(result.isError).toBe(true);

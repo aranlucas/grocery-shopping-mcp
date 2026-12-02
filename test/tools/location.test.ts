@@ -1,4 +1,5 @@
 import { toolJsonSchema } from "@/utils/schema.js";
+import type { PromisePort } from "@test/promise-ports.js";
 import { Result, Schema } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -180,7 +181,7 @@ describe("location storage-backed tools", () => {
 
     const context = makeContext(
       makeStorage({
-        preferredLocation: strictFake<PreferredLocationStore>({
+        preferredLocation: strictFake<PromisePort<PreferredLocationStore>>({
           set: async (location: PreferredLocation) => {
             savedLocations.push(location);
           },

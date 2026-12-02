@@ -9,7 +9,9 @@ import {
   MealPlanValidationError,
   type MealPlan,
 } from "../domain/meal-plan.js";
-import { AppErrorException, storageError, validationError } from "../errors.js";
+import { storageError, validationError } from "../errors.js";
+import { orAppError } from "../utils/result.js";
+import type { StoreEffect } from "../utils/shopping-store.js";
 import type { MealPlanStore } from "../utils/d1-meal-plan-storage.js";
 import { getProps } from "../utils/request-identity.js";
 
@@ -92,27 +94,23 @@ function planResult(plan: MealPlan) {
 }
 
 /** Keep domain/conflict errors actionable and never expose database exceptions. */
-function runPlanOperation(operation: () => Promise<MealPlan>) {
+function runPlanOperation(operation: () => StoreEffect<MealPlan>) {
   return Effect.gen(function* () {
     yield* getProps;
 
-    const plan = yield* Effect.tryPromise({
-      try: operation,
-      catch: (cause) => {
-        if (cause instanceof AppErrorException) {
-          return cause.appError;
-        }
-
-        if (cause instanceof MealPlanValidationError) {
-          return validationError(cause.message);
-        }
-
-        return storageError(
+    const plan = yield* operation().pipe(
+      Effect.catch((cause) =>
+        Effect.fail(
+          cause instanceof MealPlanValidationError ? validationError(cause.message) : cause,
+        ),
+      ),
+      orAppError((cause) =>
+        storageError(
           "Could not load or save the meal plan. Use get_meal_plan to check its saved state before retrying.",
           cause,
-        );
-      },
-    });
+        ),
+      ),
+    );
 
     return planResult(plan);
   });
@@ -172,10 +170,13 @@ export function registerMealPlanTools(server: McpRegistration, plans: MealPlanSt
 
         yield* getProps;
 
-        const saved = yield* Effect.tryPromise({
-          try: () => plans.list(),
-          catch: (cause) => storageError("Could not load meal plans. Retry get_meal_plan.", cause),
-        });
+        const saved = yield* plans
+          .list()
+          .pipe(
+            orAppError((cause) =>
+              storageError("Could not load meal plans. Retry get_meal_plan.", cause),
+            ),
+          );
 
         return {
           content: [
