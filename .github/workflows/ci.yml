@@ -34,23 +34,29 @@ jobs:
       - name: Generate Worker types
         run: pnpm cf-typegen
 
+      - name: Build views
+        run: pnpm build:views
+
       - parallel:
           - name: Lint
-            run: pnpm lint && pnpm fmt:check
+            run: pnpm lint
+
+          - name: Check formatting
+            run: pnpm fmt:check
 
           - name: Typecheck
-            run: pnpm exec tsc --noEmit && pnpm exec tsc --noEmit -p views/tsconfig.json
+            run: pnpm typecheck
 
           - name: Test
-            run: pnpm build:views && pnpm test
+            run: pnpm test
+
+          - name: Build Worker
+            run: pnpm exec cf build
 
           - name: View regression journeys
             run: pnpm exec e2e run
             env:
               E2E_TELEMETRY_DISABLED: "1"
-
-      - name: Build Worker
-        run: pnpm build:worker
 
       - name: Upload regression evidence
         if: ${{ !cancelled() }}

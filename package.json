@@ -6,6 +6,7 @@
   "scripts": {
     "build": "pnpm build:worker",
     "check": "pnpm lint && pnpm fmt:check && pnpm typecheck && pnpm build:views && pnpm test",
+    "ci": "pnpm cf-typegen && pnpm build:views && concurrently \"pnpm lint\" \"pnpm fmt:check\" \"pnpm typecheck\" \"pnpm test\" \"pnpm exec cf build\" \"pnpm exec e2e run\"",
     "build:views": "vite build --config vite.views.config.ts",
     "dev:views": "portless run --name views.ai-shopping-mcp vite --config vite.views.config.ts",
     "watch": "NODE_ENV=development vite build --config vite.views.config.ts --watch",
