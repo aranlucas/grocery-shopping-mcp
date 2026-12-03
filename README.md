@@ -73,6 +73,8 @@ pnpm test
 pnpm build:worker
 ```
 
-`pnpm check` runs lint through test in one command. CI also runs browser journeys against the preview with `pnpm exec e2e run`. Regenerate Kroger API types from `kroger/*.json` with `pnpm generate:apis`.
+`pnpm check` runs lint through test in one command. Run the browser journeys with `pnpm exec e2e run`. The test engine starts the preview server and downloads its pinned headless Chromium on first use. On a fresh Linux machine, install Chromium's system libraries first with `pnpm exec e2e-web install chromium --with-deps`.
+
+Regenerate Kroger API types from `kroger/*.json` with `pnpm generate:apis`.
 
 Working rules are in [AGENTS.md](AGENTS.md); planned work and known bugs are in [ROADMAP.md](ROADMAP.md).

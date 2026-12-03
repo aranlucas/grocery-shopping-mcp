@@ -36,7 +36,7 @@ jobs:
 
       - parallel:
           - name: Lint
-            run: pnpm exec oxlint && pnpm fmt:check
+            run: pnpm lint && pnpm fmt:check
 
           - name: Typecheck
             run: pnpm exec tsc --noEmit && pnpm exec tsc --noEmit -p views/tsconfig.json
@@ -44,16 +44,13 @@ jobs:
           - name: Test
             run: pnpm build:views && pnpm test
 
+          - name: View regression journeys
+            run: pnpm exec e2e run
+            env:
+              E2E_TELEMETRY_DISABLED: "1"
+
       - name: Build Worker
         run: pnpm build:worker
-
-      - name: Install browser
-        run: pnpm exec e2e-web install chromium --with-deps
-
-      - name: View regression journeys
-        run: pnpm exec e2e run
-        env:
-          E2E_TELEMETRY_DISABLED: "1"
 
       - name: Upload regression evidence
         if: ${{ !cancelled() }}
