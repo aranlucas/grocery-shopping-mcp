@@ -63,17 +63,9 @@ pnpm deploy
 
 ## Validate
 
-```sh
-pnpm cf-typegen   # once, on a fresh checkout
-pnpm lint
-pnpm fmt:check
-pnpm typecheck
-pnpm build:views
-pnpm test
-pnpm build:worker
-```
+Run `pnpm run ci` for the full pre-push check. It generates Worker types and builds the views once, then checks lint, formatting, both TypeScript projects, unit tests, the Worker build, and browser journeys in parallel.
 
-`pnpm check` runs lint through test in one command. Run the browser journeys with `pnpm exec e2e run`. The test engine starts the preview server and downloads its pinned headless Chromium on first use. On a fresh Linux machine, install Chromium's system libraries first with `pnpm exec e2e-web install chromium --with-deps`.
+Run `pnpm exec e2e run` for the browser journeys alone. The test engine starts the preview server and downloads its pinned headless Chromium on first use. On a fresh Linux machine, install Chromium's system libraries first with `pnpm exec e2e-web install chromium --with-deps`.
 
 Regenerate Kroger API types from `kroger/*.json` with `pnpm generate:apis`.
 
