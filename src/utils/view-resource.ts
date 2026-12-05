@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { McpSchema } from "effect/ai";
 import type { McpRegistration } from "./effect-mcp.js";
 
 export const APP_VIEW_URI = "ui://shopping-app";
@@ -49,7 +50,7 @@ export function registerViewResource(
     Effect.gen(function* () {
       const html = yield* Effect.promise(() => loadViewHtml(getEnv(), `/${filename}`));
 
-      return {
+      return McpSchema.ReadResourceResult.make({
         contents: [
           {
             uri: resourceUri,
@@ -64,7 +65,7 @@ export function registerViewResource(
             },
           },
         ],
-      };
+      });
     }),
   );
 }
