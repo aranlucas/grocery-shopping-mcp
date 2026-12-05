@@ -29,7 +29,11 @@ const WaitUntil = Context.Reference<BackgroundTask | null>("shopping/WaitUntil",
 const INVALID_ACCESS_TOKEN = "The MCP access token is invalid or expired.";
 const RECONNECT_KROGER = "Sign in again to reconnect Kroger.";
 
-function challengeResponse(error: APIError, resource: string, request: Request) {
+function challengeResponse(
+  error: Pick<APIError, "status" | "body" | "headers">,
+  resource: string,
+  request: Request,
+) {
   const challenge = createResourceServerChallenge(error, resource, {
     challengeScopes: [MCP_SCOPE],
     request,

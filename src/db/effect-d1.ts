@@ -14,6 +14,8 @@ export type BatchQuery = { toSQL(): Query };
 
 /** Acquire one Drizzle client in the current request scope. */
 export const makeShoppingDatabase = Effect.fnUntraced(function* (binding: D1Database) {
+  // The Worker binding and the driver's type refer to the same runtime D1 database.
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment
   const services = yield* Layer.build(D1Client.layer({ db: binding }));
 
   return yield* makeWithDefaults({}).pipe(Effect.provideContext(services));

@@ -26,7 +26,7 @@ export type ToolConfig<S> = {
   inputSchema: S;
   title?: string;
   description?: string;
-  annotations?: McpSchema.ToolAnnotations;
+  annotations?: Parameters<typeof McpSchema.ToolAnnotations.make>[0];
   _meta?: AppMetadata;
 };
 
@@ -96,7 +96,8 @@ export class McpRegistration {
       name,
       title,
       description,
-      annotations,
+      annotations:
+        annotations === undefined ? undefined : McpSchema.ToolAnnotations.make(annotations),
       _meta,
       inputSchema: { ...inputSchema, type: "object" },
     });
