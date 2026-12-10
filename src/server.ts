@@ -269,7 +269,10 @@ function fetch(request: Request, env: AppEnv, execution?: ExecutionContext) {
   return handle(request, services);
 }
 
-export default Sentry.withSentry(
+// Annotated because cloudflare.config.ts infers Env from this module's exports.
+const worker: ExportedHandler<AppEnv> = Sentry.withSentry(
   (env: AppEnv) => ({ dsn: env.SENTRY_DSN, enabled: Boolean(env.SENTRY_DSN) }),
   { fetch } satisfies ExportedHandler<AppEnv>,
 );
+
+export default worker;
