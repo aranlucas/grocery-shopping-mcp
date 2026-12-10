@@ -9,13 +9,15 @@ declare global {
   }
 }
 
-export type AppEnv = Omit<
+// An interface, so Env is expanded lazily: cloudflare.config.ts infers Env from the entrypoint's
+// exports, and the entrypoint's types use AppEnv.
+export interface AppEnv extends Omit<
   Env,
   "BETTER_AUTH_ISSUER" | "BETTER_AUTH_JWKS_URL" | "MCP_ALLOWED_ORIGINS" | "MCP_RESOURCE_URL"
-> & {
+> {
   MCP_RESOURCE_URL: string;
   BETTER_AUTH_ISSUER: string;
   BETTER_AUTH_JWKS_URL: string;
   MCP_ALLOWED_ORIGINS?: string;
   SENTRY_DSN?: string;
-};
+}
