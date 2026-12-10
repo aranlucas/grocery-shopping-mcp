@@ -52,7 +52,7 @@
     "@cloudflare/vite-plugin": "2.0.0-rc.10",
     "@cloudflare/vitest-plugin": "^1.10.4",
     "@e2e-dev/web": "0.17.2",
-    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@shadcn/lint": "^0.2.5",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
