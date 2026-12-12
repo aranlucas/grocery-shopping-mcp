@@ -382,6 +382,15 @@ describe("add_shopping_list_to_cart tool", () => {
 
       expect(textFromResult(retry)).toContain("do not retry");
       expect(putCalls).toHaveLength(1);
+      expect(putCalls[0]?.options.body).toEqual({
+        items: [{ upc: "0001111042578", quantity: 2, modality: "PICKUP" }],
+      });
+
+      for (const response of [result, retry]) {
+        expect(textFromResult(response)).toContain(
+          "Requested 1 line item(s), 2 package(s) for PICKUP",
+        );
+      }
     });
 
     it("allows a retry after a definitive upstream rejection", async () => {
@@ -397,6 +406,32 @@ describe("add_shopping_list_to_cart tool", () => {
         false,
       );
       expect(putCalls).toHaveLength(2);
+    });
+
+    it("recovers the saved quantity without another write when the receipt acknowledgement is lost", async () => {
+      const { context, putCalls } = makeContext();
+      const journal = context.carts.operations;
+      context.carts.operations = {
+        begin: (key, fingerprint) => journal.begin(key, fingerprint),
+        reject: (key, attempt) => journal.reject(key, attempt),
+        complete: async (key, attempt) => {
+          await journal.complete(key, attempt);
+          throw new Error("Receipt acknowledgement lost");
+        },
+      };
+      registerCartTools(context.server, context);
+      const handler = getCapturedHandler("add_shopping_list_to_cart");
+      const args = { listId: SHORT_LIST_ID, storeId: LOCATION_ID, modality: "DELIVERY" };
+
+      const result = await handler(args);
+      expect(textFromResult(result)).toContain(
+        "Requested 1 line item(s), 2 package(s) for DELIVERY",
+      );
+      expect(structuredContent(await handler(args))).toMatchObject({
+        outcome: "already_added",
+        items: [{ upc: "0001111042578", quantity: 2, modality: "DELIVERY" }],
+      });
+      expect(putCalls).toHaveLength(1);
     });
 
     it("blocks retries when recording a confirmed success fails", async () => {

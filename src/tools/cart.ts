@@ -189,10 +189,12 @@ export function addLineItemsToCart(
       return "already_added" as const;
     }
 
+    const requested = `Requested ${cartQuantitySummary(cartItems)} for ${modality}.`;
+
     if (claim.status === "pending") {
       return yield* Effect.fail(
         mutationOutcomeUnknown(
-          "This cart add is pending or its outcome is unknown; do not retry or create a replacement list. Check the Kroger cart first.",
+          `This cart add is pending or its outcome is unknown; do not retry or create a replacement list. Check the Kroger cart first. ${requested}`,
         ),
       );
     }
@@ -210,7 +212,14 @@ export function addLineItemsToCart(
       return "needs_match" as const;
     }
 
-    return yield* submitCartAdd(carts, cartClient, operationKey, attempt, { items: cartItems });
+    return yield* submitCartAdd(
+      carts,
+      cartClient,
+      operationKey,
+      attempt,
+      { items: cartItems },
+      requested,
+    );
   });
 
   // The claim, the add and its receipt run to completion even if this tool call
@@ -225,6 +234,7 @@ function submitCartAdd(
   operationKey: string,
   attempt: string,
   requestBody: CartItemRequest,
+  requested: string,
 ): Effect.Effect<CartAddStatus, AppError> {
   return Effect.gen(function* () {
     const added = yield* Effect.result(
@@ -260,7 +270,7 @@ function submitCartAdd(
 
       return yield* Effect.fail(
         mutationOutcomeUnknown(
-          "Kroger may have accepted the cart add, but confirmation was lost. The outcome is ambiguous; do not retry or create a replacement list. Check the Kroger cart first.",
+          `Kroger may have accepted the cart add, but confirmation was lost. The outcome is ambiguous; do not retry or create a replacement list. Check the Kroger cart first. ${requested}`,
           error,
         ),
       );
@@ -273,7 +283,7 @@ function submitCartAdd(
     if (Result.isFailure(committed) || !committed.success) {
       return yield* Effect.fail(
         mutationOutcomeUnknown(
-          "Kroger accepted the cart add, but its retry receipt could not be confirmed; do not retry. Check the Kroger cart first.",
+          `Kroger accepted the cart add, but its retry receipt could not be confirmed; do not retry. Check the Kroger cart first. ${requested}`,
           Result.isFailure(committed) ? committed.failure : undefined,
         ),
       );
