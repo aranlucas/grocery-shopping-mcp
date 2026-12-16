@@ -118,7 +118,6 @@ describe("Worker HTTP routing", () => {
         const bindings = {
           ...env,
           MCP_RESOURCE_URL: `${origin}/mcp`,
-          BETTER_AUTH_ISSUER: `https://auth.${name}.example/api/auth`,
           MCP_ALLOWED_ORIGINS: JSON.stringify([`https://client.${name}.example`]),
         };
 
