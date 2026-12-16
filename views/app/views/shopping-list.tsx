@@ -497,6 +497,7 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
                 app={app}
                 state={cart.state}
                 onSubmit={cart.submit}
+                onConfirmNotAdded={cart.confirmNotAdded}
                 disabled={!canCallTools}
                 idleLabel={`Add ${readyItems.length} ${readyItems.length === 1 ? "item" : "items"} to cart`}
                 loadingLabel="Adding to cart…"

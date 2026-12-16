@@ -1,5 +1,5 @@
 import { env, reset } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { krogerToken } from "@/services/kroger-token.js";
 import { seedKrogerConnection } from "@test/better-auth-fixture.js";
 
@@ -55,6 +55,22 @@ describe("Auth-owned Kroger credentials", () => {
     expect(await krogerToken(env, "shopper")).toMatchObject({
       accessToken: "kroger-access-token",
     });
+  });
+
+  it("stops waiting for a stalled Auth lookup when its deadline passes", async () => {
+    await seedKrogerConnection("shopper");
+    await env.AUTH.fetch("https://auth-stub/hang");
+    const deadline = new AbortController();
+
+    const lookup = krogerToken(env, "shopper", deadline.signal);
+
+    await vi.waitFor(async () => {
+      const stats = await env.AUTH.fetch("https://auth-stub/stats");
+      expect(await stats.json()).toMatchObject({ calls: ["shopper"] });
+    });
+    deadline.abort();
+
+    await expect(lookup).rejects.toThrow("Auth did not return a Kroger token before the deadline");
   });
 
   it("rejects an expired token returned by Auth", async () => {

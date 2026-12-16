@@ -676,6 +676,20 @@ describe("get_weekly_deals handler", () => {
     expect(store.get(cacheKey)).toBe(originalCache);
   });
 
+  it("returns a partial live refresh without caching it when there is no stale entry", async () => {
+    mockGetQfcWeeklyDeals.mockResolvedValue(makeMinimalDealsResponse({ meta: { degraded: true } }));
+    const { kv, store } = makeKV();
+
+    registerWeeklyDealsForTest(makeWeeklyDealsContext(kv));
+
+    const result = await getWeeklyDealsHandler()(DEFAULT_ARGS);
+
+    expect(isErrorResult(result)).toBe(false);
+    expect(textFromResult(result)).toContain("Bananas");
+    expect(textFromResult(result)).toContain("results were not cached");
+    expect(store.size).toBe(0);
+  });
+
   it("returns an MCP error when the live fetch fails and there is no stale cache", async () => {
     mockGetQfcWeeklyDeals.mockRejectedValue(new Error("connection refused"));
     const { kv } = makeKV();

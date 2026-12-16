@@ -90,5 +90,11 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
     );
   }
 
-  return { list: { ...list, items: [...items, ...added] }, added, changed, removed: [...removed] };
+  return {
+    // Storage writes this edit as the next version.
+    list: { ...list, items: [...items, ...added], version: list.version + 1 },
+    added,
+    changed,
+    removed: [...removed],
+  };
 }

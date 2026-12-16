@@ -38,6 +38,9 @@ export class MutationOutcomeUnknownError extends Data.TaggedError(
   "MutationOutcomeUnknownError",
 )<CausedErrorFields> {}
 
+/** A retry key already belongs to a different request; repeating the call cannot succeed. */
+export class ConflictError extends Data.TaggedError("ConflictError")<ErrorFields> {}
+
 export type AppError =
   | ApiError
   | AuthError
@@ -46,7 +49,8 @@ export type AppError =
   | StorageError
   | NetworkError
   | InvalidResponseError
-  | MutationOutcomeUnknownError;
+  | MutationOutcomeUnknownError
+  | ConflictError;
 
 /** Stable wire codes reported to MCP clients in `structuredContent.error.code`. */
 const ERROR_CODES = {
@@ -58,6 +62,7 @@ const ERROR_CODES = {
   NetworkError: "NETWORK_ERROR",
   InvalidResponseError: "INVALID_RESPONSE",
   MutationOutcomeUnknownError: "MUTATION_OUTCOME_UNKNOWN",
+  ConflictError: "CONFLICT",
 } as const satisfies Record<AppError["_tag"], string>;
 
 export type AppErrorCode = (typeof ERROR_CODES)[AppError["_tag"]];
@@ -75,6 +80,7 @@ const APP_ERRORS = [
   NetworkError,
   InvalidResponseError,
   MutationOutcomeUnknownError,
+  ConflictError,
 ];
 
 /** True for any typed failure, including one thrown through a Promise-based adapter. */
@@ -146,6 +152,8 @@ export const mutationOutcomeUnknown = (
 ): MutationOutcomeUnknownError =>
   new MutationOutcomeUnknownError({ message, cause: toErrorCause(cause) });
 
+export const conflictError = (message: string): ConflictError => new ConflictError({ message });
+
 /** Actionable recovery metadata for MCP consumers, without upstream details. */
 export function errorRecovery(
   error: AppError,
@@ -154,6 +162,7 @@ export function errorRecovery(
     case "AuthError":
       return "reconnect";
     case "MutationOutcomeUnknownError":
+    case "ConflictError":
       return "check_cart";
     case "ValidationError":
     case "NotFoundError":
@@ -239,6 +248,7 @@ export function errorDiagnostics(error: AppError): ErrorCause {
     case "AuthError":
     case "NotFoundError":
     case "ValidationError":
+    case "ConflictError":
       return undefined;
   }
 }

@@ -44,10 +44,28 @@ let calls = [];
 
 let fail = false;
 
+let hang = false;
+
+/** @type {Array<() => void>} */
+let hungCalls = [];
+
 export class KrogerTokens extends WorkerEntrypoint {
   /** @param {string} userId */
   async accessToken(userId) {
     calls.push(userId);
+
+    if (hang) {
+      // Like an Auth Worker that stopped answering; /reset releases the call.
+      // The pending timer keeps workerd from cancelling the call as hung.
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 60_000);
+
+        hungCalls.push(() => {
+          clearTimeout(timer);
+          resolve(undefined);
+        });
+      });
+    }
 
     if (fail) {
       throw new Error("Auth service unavailable");
@@ -64,6 +82,13 @@ export class KrogerTokens extends WorkerEntrypoint {
       accounts.clear();
       calls = [];
       fail = false;
+      hang = false;
+
+      for (const release of hungCalls) {
+        release();
+      }
+
+      hungCalls = [];
     } else if (path === "/seed") {
       const { userId, token } = parseSeed(await request.json());
 
@@ -74,6 +99,8 @@ export class KrogerTokens extends WorkerEntrypoint {
       }
     } else if (path === "/fail") {
       fail = true;
+    } else if (path === "/hang") {
+      hang = true;
     } else if (path === "/stats") {
       return Response.json({ calls });
     } else {

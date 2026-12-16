@@ -80,6 +80,8 @@ export interface ShoppingList {
   name: string;
   items: StoredShoppingListItem[];
   createdAt: string;
+  /** Increments on every edit; cart receipts are kept per version. */
+  version: number;
   /** A reviewed meal plan keeps its store and fulfillment choice when reopened. */
   fulfillment?: { storeId: string; modality: "PICKUP" | "DELIVERY" };
 }

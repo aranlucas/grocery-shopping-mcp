@@ -14,7 +14,7 @@ export function createCartStore(journal: CartOperationStore, clientId: string): 
 
   return {
     operations: {
-      begin: (key, fingerprint) => journal.begin(scoped(key), fingerprint),
+      begin: (key, fingerprint, options) => journal.begin(scoped(key), fingerprint, options),
       complete: (key, attempt) => journal.complete(scoped(key), attempt),
       reject: (key, attempt) => journal.reject(scoped(key), attempt),
     },

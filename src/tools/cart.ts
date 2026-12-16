@@ -7,18 +7,18 @@ import type { AppError } from "../errors.js";
 import type { components } from "../services/kroger/cart.js";
 
 import { appResult } from "../app-results.js";
-import { cartItemsFingerprint } from "../cart-operations.js";
+import { cartItemsFingerprint, cartListItems } from "../cart-operations.js";
 import type { KrogerClients } from "../services/kroger/client.js";
 import type { PreferredLocationStore, ShoppingListStore } from "../utils/shopping-store.js";
 import type { CartReceiptItem } from "../cart-operations.js";
 import type { CartStore } from "../utils/cart-store.js";
 
-import { mutationOutcomeUnknown, validationError } from "../errors.js";
+import { conflictError, mutationOutcomeUnknown, validationError } from "../errors.js";
 import { storage, tryStorage } from "../utils/result.js";
 import { getProps } from "../utils/request-identity.js";
 import { resolveLocation, type ResolvedLocation } from "../utils/resolve-location.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
-import { modalityEnum } from "./schemas.js";
+import { coercedBooleanSchema, modalityEnum } from "./schemas.js";
 import { storeIdSchema, upcSchema } from "../domain/shopping-schemas.js";
 
 type CartQuantity = { quantity: number };
@@ -37,7 +37,11 @@ type CartResultPayload = {
 
 type SubmitCartOptions = {
   receiptListId?: string;
+  /** Version of the saved list; an edited list gets a new receipt. */
+  listVersion?: number;
   operationId?: string;
+  /** The shopper checked the Kroger cart and an earlier unconfirmed add is not there. */
+  confirmedNotAdded?: boolean;
 };
 
 type CartLineItem = { upc: string; quantity: number };
@@ -46,7 +50,7 @@ type CartItem = components["schemas"]["cart.cartItemModel"];
 
 type CartItemRequest = components["schemas"]["cart.cartItemRequestModel"];
 
-type CartAddStatus = "added" | "already_added" | "needs_match";
+type CartAddStatus = "added" | "added_after_edit" | "already_added" | "needs_match";
 
 type CartOutcome = "added" | "already_added" | "needs_match";
 
@@ -109,6 +113,12 @@ export const addShoppingListToCartInputSchema = Schema.Struct({
     Schema.annotateEncoded({
       description:
         "PICKUP (default) or DELIVERY; meal-plan lists retain their reviewed choice when omitted.",
+    }),
+  ),
+  confirmedNotAdded: Schema.optional(coercedBooleanSchema).pipe(
+    Schema.annotateEncoded({
+      description:
+        "Only after the shopper checked the Kroger cart and confirmed an unconfirmed earlier add of this list or operationId is not there.",
     }),
   ),
 }).check(
@@ -174,13 +184,21 @@ export function addLineItemsToCart(
       : `inline:${options.operationId ?? crypto.randomUUID()}`;
 
     const claim = yield* tryStorage("claim cart operation", () =>
-      carts.operations.begin(operationKey, cartItemsFingerprint(cartItems)),
+      carts.operations.begin(operationKey, cartItemsFingerprint(cartItems), {
+        list:
+          options.listVersion === undefined
+            ? undefined
+            : { version: options.listVersion, items: cartListItems(cartItems) },
+        confirmedNotAdded: options.confirmedNotAdded,
+      }),
     );
 
     if (claim.status === "conflict") {
       return yield* Effect.fail(
-        validationError(
-          "This cart operation was already used with different items. Check the Kroger cart before starting a new operation.",
+        conflictError(
+          options.receiptListId
+            ? "This version of the list was already added to the Kroger cart with different items or fulfillment; do not retry. Check the Kroger cart, then edit the list or create a new one to add more."
+            : "This operationId was already used with different items; do not retry. Check the Kroger cart, then use a new operationId only for an intentional new add.",
         ),
       );
     }
@@ -194,7 +212,9 @@ export function addLineItemsToCart(
     if (claim.status === "pending") {
       return yield* Effect.fail(
         mutationOutcomeUnknown(
-          `This cart add is pending or its outcome is unknown; do not retry or create a replacement list. Check the Kroger cart first. ${requested}`,
+          options.confirmedNotAdded
+            ? `The earlier add started less than a minute ago and may still be running; do not retry yet. Wait a minute, check the Kroger cart again, and confirm only if the items are not there. ${requested}`
+            : `This cart add is pending or its outcome is unknown; do not retry or create a replacement list. Check the Kroger cart first. If the shopper confirms the items are not there, retry with confirmedNotAdded=true. ${requested}`,
         ),
       );
     }
@@ -212,7 +232,7 @@ export function addLineItemsToCart(
       return "needs_match" as const;
     }
 
-    return yield* submitCartAdd(
+    const added = yield* submitCartAdd(
       carts,
       cartClient,
       operationKey,
@@ -220,6 +240,8 @@ export function addLineItemsToCart(
       { items: cartItems },
       requested,
     );
+
+    return claim.earlierVersionAdded === true ? ("added_after_edit" as const) : added;
   });
 
   // The claim, the add and its receipt run to completion even if this tool call
@@ -270,7 +292,7 @@ function submitCartAdd(
 
       return yield* Effect.fail(
         mutationOutcomeUnknown(
-          `Kroger may have accepted the cart add, but confirmation was lost. The outcome is ambiguous; do not retry or create a replacement list. Check the Kroger cart first. ${requested}`,
+          `Kroger may have accepted the cart add, but confirmation was lost. The outcome is ambiguous; do not retry or create a replacement list. Check the Kroger cart first. If the shopper confirms the items are not there, retry with confirmedNotAdded=true after a minute. ${requested}`,
           error,
         ),
       );
@@ -304,12 +326,14 @@ const handleInlineItemsCart = Effect.fnUntraced(function* (
   items: Array<CartLineItem>,
   storeId: string | undefined,
   modality: "PICKUP" | "DELIVERY",
-  operationId?: string,
+  operationId: string | undefined,
+  confirmedNotAdded: boolean | undefined,
 ) {
   const resolved = yield* resolveLocation(preferredLocation, storeId);
 
   const status = yield* addLineItemsToCart(carts, cartClient, items, modality, {
     operationId,
+    confirmedNotAdded,
   });
 
   if (status === "already_added") {
@@ -359,6 +383,7 @@ const handleListIdCart = Effect.fnUntraced(function* (
   listId: string,
   storeId: string | undefined,
   requestedModality: "PICKUP" | "DELIVERY" | undefined,
+  confirmedNotAdded: boolean | undefined,
 ) {
   const list = yield* shoppingList.get(listId).pipe(storage("fetch shopping list"));
 
@@ -394,8 +419,10 @@ const handleListIdCart = Effect.fnUntraced(function* (
   const cartableItems = new Set(cartable.map(({ item }) => item));
   const withoutUpc = list.items.filter((item) => !cartableItems.has(item));
 
+  const receipt = { receiptListId: listId, listVersion: list.version, confirmedNotAdded };
+
   if (cartable.length === 0) {
-    yield* addLineItemsToCart(carts, cartClient, [], modality, { receiptListId: listId });
+    yield* addLineItemsToCart(carts, cartClient, [], modality, receipt);
 
     return {
       content: [
@@ -431,9 +458,7 @@ const handleListIdCart = Effect.fnUntraced(function* (
     productName: item.productName,
   }));
 
-  const status = yield* addLineItemsToCart(carts, cartClient, lineItems, modality, {
-    receiptListId: listId,
-  });
+  const status = yield* addLineItemsToCart(carts, cartClient, lineItems, modality, receipt);
 
   const snapshot = toCartItemSummarys(lineItems, modality);
   const alreadyAdded = status === "already_added";
@@ -443,6 +468,12 @@ const handleListIdCart = Effect.fnUntraced(function* (
       ? `These ${cartQuantitySummary(lineItems)} were already added to your Kroger cart from list "${list.name}" for ${modality}.`
       : `Added ${cartQuantitySummary(lineItems)} from list "${list.name}" to cart for ${modality}. ${shoppingStoreLabel(resolved)}.\n${cartable.map(({ item, upc }) => `  - ${item.productName} x${item.quantity} | upc=${upc}`).join("\n")}`,
   ];
+
+  if (status === "added_after_edit") {
+    resultParts.push(
+      "An earlier version of this list was already added. Kroger adds to cart quantities rather than replacing them, so check the cart for items now added twice.",
+    );
+  }
 
   if (withoutUpc.length > 0) {
     resultParts.push(
@@ -489,7 +520,7 @@ export function registerCartTools(
       },
       inputSchema: addShoppingListToCartInputSchema,
     },
-    ({ listId, items, storeId, modality, operationId }) =>
+    ({ listId, items, storeId, modality, operationId, confirmedNotAdded }) =>
       Effect.gen(function* () {
         yield* getProps;
 
@@ -502,6 +533,7 @@ export function registerCartTools(
             listId,
             storeId,
             modality,
+            confirmedNotAdded,
           );
         }
 
@@ -514,6 +546,7 @@ export function registerCartTools(
             storeId,
             modality ?? "PICKUP",
             operationId,
+            confirmedNotAdded,
           );
         }
 

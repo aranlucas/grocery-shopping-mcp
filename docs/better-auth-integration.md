@@ -36,11 +36,11 @@ accessToken(userId: string): Promise<{
 
 Auth owns serialization of Kroger reads/refreshes. Shopping stores no credentials and caches no token, so each request observes the current link. Refresh tokens stay in Auth; Kroger access tokens enter only request-local context. Never forward MCP tokens to Kroger.
 
-| Result                                                    | Shopping behavior             | Recovery                                                                          |
-| --------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------- |
-| Invalid MCP token or missing Kroger link (`null`)         | 401 authentication challenge  | Sign in through Auth and link Kroger again.                                       |
-| RPC exception, malformed response or expired Kroger token | 503 without a login challenge | Restore Auth service availability; do not treat an outage as an unlinked account. |
-| Kroger auth error during a tool call                      | Actionable tool error         | Sign in again to reconnect Kroger.                                                |
+| Result                                                                                | Shopping behavior             | Recovery                                                                          |
+| ------------------------------------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------- |
+| Invalid MCP token or missing Kroger link (`null`)                                     | 401 authentication challenge  | Sign in through Auth and link Kroger again.                                       |
+| RPC exception, no answer within 8 seconds, malformed response or expired Kroger token | 503 without a login challenge | Restore Auth service availability; do not treat an outage as an unlinked account. |
+| Kroger auth error during a tool call                                                  | Actionable tool error         | Sign in again to reconnect Kroger.                                                |
 
 The Auth deployment must expose `KrogerTokens`, provide the linking flow before consent and invalidate unusable links. Provider migrations and refresh internals belong to the Auth repository; consult its [OAuth contract](https://github.com/sidequest-labs/auth/blob/4d4bae4297c1a042577380d21e74b10949428820/docs/oauth.md) for the historical integration baseline, and use Auth's current instructions for deployment.
 

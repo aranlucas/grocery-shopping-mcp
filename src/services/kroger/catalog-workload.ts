@@ -21,10 +21,11 @@ export function normalizeProductTerm(term: string): string {
   return isUpcTerm(trimmed) ? trimmed.padStart(13, "0") : trimmed;
 }
 
-/** Resolve catalog requests in input order with at most five in flight. */
+/** Resolve catalog requests in input order with at most `concurrency` (default five) in flight. */
 export function mapCatalogRequests<T, R, E, Env>(
   items: ReadonlyArray<T>,
   resolve: (item: T, index: number) => Effect.Effect<R, E, Env>,
+  concurrency = CATALOG_CONCURRENCY,
 ): Effect.Effect<R[], E, Env> {
-  return Effect.forEach(items, resolve, { concurrency: CATALOG_CONCURRENCY });
+  return Effect.forEach(items, resolve, { concurrency });
 }

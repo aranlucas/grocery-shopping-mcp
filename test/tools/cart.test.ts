@@ -13,7 +13,7 @@ import { appPayloadSchemas } from "@/app-results.js";
 
 import { cartOperationStore } from "@test/cart-operation-store.js";
 import type { McpRegistration } from "@/utils/effect-mcp.js";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { KrogerClients } from "@/services/kroger/client.js";
 import type { ShoppingStore } from "@/utils/shopping-store.js";
@@ -105,6 +105,7 @@ function listFixture(overrides: Partial<ShoppingList> = {}): ShoppingList {
     id: `${USER_ID}:session:${SESSION_ID}:list:${SHORT_LIST_ID}`,
     name: "Tuesday Dinner",
     createdAt: new Date().toISOString(),
+    version: 1,
     items: [
       {
         id: "item-milk",
@@ -412,7 +413,7 @@ describe("add_shopping_list_to_cart tool", () => {
       const { context, putCalls } = makeContext();
       const journal = context.carts.operations;
       context.carts.operations = {
-        begin: (key, fingerprint) => journal.begin(key, fingerprint),
+        begin: (key, fingerprint, options) => journal.begin(key, fingerprint, options),
         reject: (key, attempt) => journal.reject(key, attempt),
         complete: async (key, attempt) => {
           await journal.complete(key, attempt);
@@ -438,7 +439,7 @@ describe("add_shopping_list_to_cart tool", () => {
       const { context, putCalls } = makeContext();
       const journal = context.carts.operations;
       context.carts.operations = {
-        begin: (key, fingerprint) => journal.begin(key, fingerprint),
+        begin: (key, fingerprint, options) => journal.begin(key, fingerprint, options),
         reject: (key, attempt) => journal.reject(key, attempt),
         complete: async () => {
           throw new Error("journal unavailable");
@@ -513,6 +514,87 @@ describe("add_shopping_list_to_cart tool", () => {
       expect(sc.items.length).toBe(1);
       expect(sc.needsUpc.map((i) => i.productName)).toEqual(["Sourdough Bread"]);
       expect(putCalls).toHaveLength(1);
+    });
+  });
+
+  describe("saved-list receipts", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("adds an edited list again, but not after an edit that leaves the cart items unchanged", async () => {
+      const list = listFixture();
+      const { context, putCalls } = makeContext(makeStorage(list));
+      registerCartTools(context.server, context);
+      const handler = getCapturedHandler("add_shopping_list_to_cart");
+      const args = { listId: SHORT_LIST_ID, storeId: LOCATION_ID };
+
+      expect(isErrorResult(await handler(args))).toBe(false);
+
+      // Checking an item off saves a new list version but asks for nothing new.
+      list.version = 2;
+      list.items[0].checked = true;
+      expect(structuredContent(await handler(args)).outcome).toBe("already_added");
+
+      list.version = 3;
+      list.items[0].quantity = 3;
+      const edited = await handler(args);
+
+      expect(structuredContent(edited).outcome).toBe("added");
+      expect(textFromResult(edited)).toContain("earlier version of this list was already added");
+      expect(putCalls.map((call) => call.options.body)).toEqual([
+        { items: [{ upc: "0001111042578", quantity: 2, modality: "PICKUP" }] },
+        { items: [{ upc: "0001111042578", quantity: 3, modality: "PICKUP" }] },
+      ]);
+    });
+
+    it("reports a final conflict when the same list version is sent for another fulfillment", async () => {
+      const { context, putCalls } = makeContext();
+      registerCartTools(context.server, context);
+      const handler = getCapturedHandler("add_shopping_list_to_cart");
+      const args = { listId: SHORT_LIST_ID, storeId: LOCATION_ID };
+
+      expect(isErrorResult(await handler({ ...args, modality: "PICKUP" }))).toBe(false);
+
+      const conflict = await handler({ ...args, modality: "DELIVERY" });
+
+      expect(conflict).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: "CONFLICT", recovery: "check_cart" } },
+      });
+      expect(textFromResult(conflict)).toContain("do not retry");
+      expect(putCalls).toHaveLength(1);
+    });
+
+    it("releases a lost add only after the shopper confirms it is not in the cart", async () => {
+      const config = { status: 204, throws: true };
+      const { context, putCalls } = makeContext(undefined, config);
+      registerCartTools(context.server, context);
+      const handler = getCapturedHandler("add_shopping_list_to_cart");
+      const args = { listId: SHORT_LIST_ID, storeId: LOCATION_ID };
+      const confirmed = { ...args, confirmedNotAdded: true };
+
+      expect(await handler(args)).toMatchObject({
+        structuredContent: { error: { code: "MUTATION_OUTCOME_UNKNOWN" } },
+      });
+      config.throws = false;
+
+      // The first write could still be running, so an immediate confirmation waits.
+      const early = await handler(confirmed);
+      expect(early).toMatchObject({
+        structuredContent: { error: { code: "MUTATION_OUTCOME_UNKNOWN", recovery: "check_cart" } },
+      });
+      expect(textFromResult(early)).toContain("may still be running");
+
+      // Kroger writes give up after 10 seconds; two minutes later none can be in flight.
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 60_000);
+
+      expect(textFromResult(await handler(args))).toContain("do not retry");
+      expect(putCalls).toHaveLength(1);
+
+      expect(structuredContent(await handler(confirmed)).outcome).toBe("added");
+      expect(structuredContent(await handler(confirmed)).outcome).toBe("already_added");
+      expect(putCalls).toHaveLength(2);
     });
   });
 

@@ -60,6 +60,8 @@ type CartButtonProps = {
   app: ShoppingAppClient | null;
   state: CartState;
   onSubmit: () => Promise<void>;
+  /** The shopper checked the Kroger cart and an unconfirmed add is not there. */
+  onConfirmNotAdded: () => Promise<void>;
   disabled?: boolean;
   idleLabel: string;
   loadingLabel: string;
@@ -368,7 +370,13 @@ const CART_BUTTON_STATE = {
   retryable: "error",
 } as const;
 
-export function CartActionControl({ app, state, onSubmit, ...labels }: CartButtonProps) {
+export function CartActionControl({
+  app,
+  state,
+  onSubmit,
+  onConfirmNotAdded,
+  ...labels
+}: CartButtonProps) {
   if (state.status === "needs_match") {
     return (
       <div>
@@ -389,10 +397,31 @@ export function CartActionControl({ app, state, onSubmit, ...labels }: CartButto
     );
   }
 
+  if (state.status === "conflict") {
+    return (
+      <div>
+        <CartCheckLink app={app} />
+        <p role="alert" className="mbs-2 text-sm text-red-600">
+          {state.message}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div>
       {state.status === "check_cart" ? (
-        <CartCheckLink app={app} />
+        <div className="flex flex-wrap items-center gap-2">
+          <CartCheckLink app={app} />
+          <ActionButton
+            state="idle"
+            onClick={onConfirmNotAdded}
+            disabled={labels.disabled}
+            idleLabel="Not in cart? Add again"
+            labelContext={labels.labelContext}
+            variant="secondary"
+          />
+        </div>
       ) : (
         <ActionButton
           {...labels}
@@ -600,6 +629,7 @@ export function ProductActions({
         app={app}
         state={cart.state}
         onSubmit={cart.submit}
+        onConfirmNotAdded={cart.confirmNotAdded}
         disabled={Boolean(disabled) || Boolean(cartDisabled)}
         idleLabel="Add to Cart"
         loadingLabel="Adding..."
