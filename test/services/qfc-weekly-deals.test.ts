@@ -186,6 +186,66 @@ function setupFailedPrintAdFetchForSearchFallback() {
   });
 }
 
+type OfferDetailsFetch = (offerId: number) => Promise<Response>;
+
+/** Offers "Deal 1".."Deal N" on one print-ad page; with `fetchOfferDetails`, each has DACS details. */
+function setupPrintAdWithOffers(count: number, fetchOfferDetails?: OfferDetailsFetch) {
+  const contents = Array.from({ length: count }, (_, index) => ({
+    contentType: "Offer",
+    mapConfig: makeMapConfig(
+      index + 1,
+      `Deal ${index + 1}`,
+      null,
+      null,
+      fetchOfferDetails ? index + 1 : undefined,
+    ),
+  }));
+
+  fetchMock.mockImplementation((input: string | Request | URL) => {
+    const url = urlOf(input);
+
+    if (url.includes("digitalads/v1/circulars")) {
+      return Promise.resolve(mockOkResponse(MOCK_CIRCULARS_RESPONSE));
+    }
+
+    if (url.includes("/api/dacs/evt-print-1?")) {
+      return Promise.resolve(mockOkResponse(MOCK_LISTING_RESPONSE));
+    }
+
+    if (url.includes("/api/dacs/evt-print-1/pages/page-1")) {
+      return Promise.resolve(mockOkResponse({ contents }));
+    }
+
+    const offerId = new URL(url).pathname.split("/offers/")[1];
+
+    if (offerId && fetchOfferDetails) {
+      return fetchOfferDetails(Number(offerId));
+    }
+
+    return Promise.reject(new Error(`Unmocked URL: ${url}`));
+  });
+}
+
+/** Tracks how many calls run at once; each call takes a few milliseconds. */
+function concurrencyProbe() {
+  let running = 0;
+  let peak = 0;
+
+  return {
+    peak: () => peak,
+    run: async <T>(respond: () => T): Promise<T> => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 2);
+      });
+      running -= 1;
+
+      return respond();
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -657,6 +717,94 @@ describe("getQfcWeeklyDeals", () => {
         expect(call[2]).toBe(5); // augmentation uses limit 5
       }
     });
+  });
+
+  describe("print-deal enrichment", () => {
+    it("keeps at most ten offer-detail requests in flight", async () => {
+      const probe = concurrencyProbe();
+
+      setupPrintAdWithOffers(30, (offerId) =>
+        probe.run(() => mockOkResponse({ pricingText: `$${offerId}.00` })),
+      );
+
+      const result = await getQfcWeeklyDeals({ locationId: "70500847" });
+
+      expect(result.deals.map((deal) => deal.price)).toEqual(
+        Array.from({ length: 30 }, (_, index) => `$${index + 1}.00`),
+      );
+      expect(probe.peak()).toBeLessThanOrEqual(10);
+      expect(probe.peak()).toBeGreaterThan(1);
+    });
+
+    it("keeps at most ten price searches in flight", async () => {
+      const probe = concurrencyProbe();
+      setupPrintAdWithOffers(30);
+      const searchProducts = vi.fn<ProductSearchFn>(() => probe.run(() => []));
+
+      await getQfcWeeklyDeals({ locationId: "70500847", searchProducts });
+
+      expect(searchProducts).toHaveBeenCalledTimes(30);
+      expect(probe.peak()).toBeLessThanOrEqual(10);
+      expect(probe.peak()).toBeGreaterThan(1);
+    });
+
+    // A degraded refresh is never cached, so it cannot stand in for the ad all week.
+    it.each([
+      [2, false],
+      [3, true],
+    ])(
+      "with %i of 10 offer-detail requests failed, marks the refresh degraded: %s",
+      async (failures, degraded) => {
+        setupPrintAdWithOffers(10, async (offerId) =>
+          offerId <= failures
+            ? mockErrorResponse(503, { error: "Unavailable" })
+            : mockOkResponse({ pricingText: "$1.00" }),
+        );
+
+        const result = await getQfcWeeklyDeals({ locationId: "70500847" });
+
+        expect(result.deals).toHaveLength(10);
+        expect(result.warnings).toContainEqual({
+          code: "print_ad_offers_partial",
+          details: { failedOffers: failures, totalOffers: 10 },
+        });
+        expect(result.meta?.degraded === true).toBe(degraded);
+      },
+    );
+
+    it.each([
+      [2, false],
+      [3, true],
+    ])(
+      "with %i of 10 price searches failed, marks the refresh degraded: %s",
+      async (failures, degraded) => {
+        setupPrintAdWithOffers(10);
+
+        // A malformed search response is a failed lookup, not a product without a match.
+        const searchProducts = vi.fn<ProductSearchFn>(async (term) => {
+          const dealNumber = Number(term.split(" ")[1]);
+
+          if (dealNumber > failures) {
+            return [];
+          }
+
+          if (dealNumber % 2 === 0) {
+            return [{ productId: 42 }];
+          }
+
+          throw new Error("Product search unavailable");
+        });
+
+        const result = await getQfcWeeklyDeals({ locationId: "70500847", searchProducts });
+
+        expect(result.deals).toHaveLength(10);
+        expect(result.warnings).toContainEqual({
+          code: "search_augmentation_partial",
+          details: { failedSearches: failures, totalSearches: 10 },
+        });
+        expect(result.meta?.degraded === true).toBe(degraded);
+      },
+    );
   });
 
   describe("search API fallback when print-ad fails", () => {
