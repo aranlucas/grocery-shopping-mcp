@@ -66,6 +66,11 @@ export function needsListCheck(cause: unknown): boolean {
   return cause instanceof CartActionError && cause.recovery === "check_list";
 }
 
+/** The retry key already belongs to different items; resubmitting cannot succeed. */
+export function isCartConflict(cause: unknown): boolean {
+  return cause instanceof CartActionError && cause.code === "CONFLICT";
+}
+
 export function cartResultContent(result: CallToolResult): AddShoppingListToCartContent {
   const data = parseToolResult(result);
 
@@ -104,14 +109,14 @@ export function addShoppingListToCartCall(
   listId: string,
   modality: AddShoppingListToCartArgs["modality"] = "PICKUP",
   storeId?: string,
+  confirmedNotAdded = false,
 ): AddShoppingListToCartCall {
-  const args = { listId, modality };
+  const args = storeId ? { listId, modality, storeId } : { listId, modality };
 
-  if (storeId) {
-    return { name: "add_shopping_list_to_cart", arguments: { ...args, storeId } };
-  }
-
-  return { name: "add_shopping_list_to_cart", arguments: args };
+  return {
+    name: "add_shopping_list_to_cart",
+    arguments: confirmedNotAdded ? { ...args, confirmedNotAdded } : args,
+  };
 }
 
 export function shoppingListIdFromResult(result: CallToolResult | undefined): string {
@@ -339,6 +344,7 @@ export async function addListToCart(
   listId: string,
   modality: AddShoppingListToCartArgs["modality"] = "PICKUP",
   storeId?: string,
+  confirmedNotAdded = false,
 ): Promise<AddShoppingListToCartContent> {
   if (!app) {
     throw new Error("The shopping app is disconnected. Reopen it and try again.");
@@ -347,7 +353,10 @@ export async function addListToCart(
   let result: CallToolResult;
 
   try {
-    result = await callTool(app, addShoppingListToCartCall(listId, modality, storeId));
+    result = await callTool(
+      app,
+      addShoppingListToCartCall(listId, modality, storeId, confirmedNotAdded),
+    );
   } catch {
     throw new CartActionError(
       "Cart confirmation was lost. Check your Kroger cart before adding again.",

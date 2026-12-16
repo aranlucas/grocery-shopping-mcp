@@ -124,6 +124,7 @@ describe("shopping list editing tools", () => {
         name: "Tuesday dinner",
         items: [storedItem({ id: "item-7", productName: "Chili Onion Crunch" })],
         createdAt: "2026-08-01T00:00:00Z",
+        version: 1,
       }),
     });
 

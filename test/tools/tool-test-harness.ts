@@ -41,6 +41,7 @@ type ShoppingListRecord = {
   name: string;
   items: StoredShoppingListItem[];
   createdAt: string;
+  version: number;
 };
 
 type AuthContext = {
@@ -197,6 +198,7 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
             checked: false,
           })),
           createdAt: new Date().toISOString(),
+          version: 1,
         };
 
         createdLists.push(record);
@@ -215,6 +217,7 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
         const list = requireList(id);
         const result = applyListEdit(list, edit);
         list.items = result.list.items;
+        list.version = result.list.version;
 
         return result;
       },

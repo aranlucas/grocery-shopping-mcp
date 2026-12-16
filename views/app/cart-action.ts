@@ -3,6 +3,7 @@ import type { ShoppingAppClient, AddShoppingListToCartArgs } from "../shared/typ
 import {
   addListToCart,
   createProductList,
+  isCartConflict,
   needsCartCheck,
   needsListCheck,
   type ProductShoppingListInput,
@@ -30,7 +31,8 @@ export type CartState =
     }
   | { status: "retryable"; request: CartRequest; message: string }
   | { status: "check_cart"; request: CartRequest; message: string }
-  | { status: "check_list"; request: CartRequest; message: string };
+  | { status: "check_list"; request: CartRequest; message: string }
+  | { status: "conflict"; request: CartRequest; message: string };
 
 /** One action owns its state and the checkpoint from which a safe retry resumes. */
 export function createCartAction(input: CartRequest) {
@@ -47,7 +49,11 @@ export function createCartAction(input: CartRequest) {
     }
   };
 
-  async function run(app: ShoppingAppClient | null, request: CartRequest): Promise<void> {
+  async function run(
+    app: ShoppingAppClient | null,
+    request: CartRequest,
+    confirmedNotAdded = false,
+  ): Promise<void> {
     try {
       if (request.kind === "product") {
         const listId = await createProductList(app, request.product);
@@ -55,7 +61,13 @@ export function createCartAction(input: CartRequest) {
         transition({ status: "submitting", request });
       }
 
-      const result = await addListToCart(app, request.listId, request.modality, request.storeId);
+      const result = await addListToCart(
+        app,
+        request.listId,
+        request.modality,
+        request.storeId,
+        confirmedNotAdded,
+      );
 
       if (result.outcome === "already_added") {
         transition({
@@ -77,9 +89,11 @@ export function createCartAction(input: CartRequest) {
     } catch (error) {
       const status = needsListCheck(error)
         ? "check_list"
-        : needsCartCheck(error)
-          ? "check_cart"
-          : "retryable";
+        : isCartConflict(error)
+          ? "conflict"
+          : needsCartCheck(error)
+            ? "check_cart"
+            : "retryable";
 
       transition({
         status,
@@ -106,6 +120,20 @@ export function createCartAction(input: CartRequest) {
 
       const request = state.request;
       pending = Promise.resolve().then(() => run(app, request));
+      transition({ status: "submitting", request });
+
+      return pending;
+    },
+    confirmNotAdded(app: ShoppingAppClient | null): Promise<void> {
+      // Only an unconfirmed add can be released, and only by the shopper after
+      // checking the Kroger cart. The server keeps it blocked while it may
+      // still be in flight, and returns the receipt if the add did complete.
+      if (state.status !== "check_cart" || state.request.kind !== "list") {
+        return pending;
+      }
+
+      const request = state.request;
+      pending = Promise.resolve().then(() => run(app, request, true));
       transition({ status: "submitting", request });
 
       return pending;

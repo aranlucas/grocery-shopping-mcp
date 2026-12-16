@@ -68,6 +68,7 @@ function listFromRow(row: typeof shoppingLists.$inferSelect): ShoppingList {
     name: row.name,
     items: row.items,
     createdAt: row.createdAt,
+    version: row.version,
   };
 
   if (row.fulfillment) {
@@ -408,10 +409,11 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
                 items: storedItems,
                 createdAt,
                 updatedAt: createdAt,
+                version: 1,
               })
               .run();
 
-            return { id, name, items: storedItems, createdAt };
+            return { id, name, items: storedItems, createdAt, version: 1 };
           }),
         ),
       get: (listId) =>

@@ -253,4 +253,56 @@ describe("cart action state transitions", () => {
     expect(action.getSnapshot().status).toBe("retryable");
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it("shows a conflict as final instead of offering a retry that cannot succeed", async () => {
+    const { app, callServerTool } = makeApp([failure("CONFLICT", "check_cart")]);
+    const action = createCartAction(listRequest);
+
+    await action.submit(app);
+    expect(action.getSnapshot()).toMatchObject({
+      status: "conflict",
+      message: "Cart request failed",
+    });
+
+    await action.submit(app);
+    await action.confirmNotAdded(app);
+    action.reset();
+    expect(callServerTool).toHaveBeenCalledTimes(1);
+    expect(action.getSnapshot().status).toBe("conflict");
+  });
+
+  it("re-adds an unconfirmed list once, only when the shopper confirms it is not in the cart", async () => {
+    const { app, callServerTool } = makeApp([
+      failure("MUTATION_OUTCOME_UNKNOWN", "check_cart"),
+      success,
+    ]);
+
+    const action = createCartAction(listRequest);
+
+    await action.submit(app);
+    expect(action.getSnapshot().status).toBe("check_cart");
+
+    const confirmation = action.confirmNotAdded(app);
+    expect(action.confirmNotAdded(app)).toBe(confirmation);
+    await confirmation;
+
+    expect(callServerTool.mock.calls.map(([call]) => call.arguments)).toEqual([
+      { listId: "original-list", modality: "PICKUP" },
+      { listId: "original-list", modality: "PICKUP", confirmedNotAdded: true },
+    ]);
+    expect(action.getSnapshot().status).toBe("added");
+  });
+
+  it("ignores a not-added confirmation unless the cart outcome is unknown", async () => {
+    const { app, callServerTool } = makeApp([failure("AUTH_ERROR", "reconnect")]);
+    const action = createCartAction(listRequest);
+
+    await action.confirmNotAdded(app);
+    expect(callServerTool).not.toHaveBeenCalled();
+
+    await action.submit(app);
+    expect(action.getSnapshot().status).toBe("retryable");
+    await action.confirmNotAdded(app);
+    expect(callServerTool).toHaveBeenCalledTimes(1);
+  });
 });

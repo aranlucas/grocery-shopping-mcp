@@ -52,7 +52,10 @@ test("adds a list then records a completed purchase", async ({ app, screen }) =>
   await expect(screen.getByRole("button", "Recorded")).toBeDisabled();
 });
 
-test("blocks retry after an ambiguous cart write", async ({ app, screen }) => {
+test("blocks retry after an ambiguous cart write until the shopper confirms it is not in the cart", async ({
+  app,
+  screen,
+}) => {
   await app.open("/preview.html");
   await screen.getByRole("combobox", "Preview view").selectOption({ value: "list" });
   await screen.getByRole("checkbox", "Unknown cart outcome").check();
@@ -62,4 +65,6 @@ test("blocks retry after an ambiguous cart write", async ({ app, screen }) => {
   await expect(screen.getByRole("button", "Add 3 items to cart")).toHaveCount(0);
   await screen.getByRole("checkbox", "Unknown cart outcome").uncheck();
   await expect(screen.getByRole("link", "Check Kroger cart")).toBeVisible();
+  await screen.getByRole("button", "Not in cart? Add again").tap();
+  await expect(screen.getByRole("button", "Added to cart")).toBeVisible();
 });

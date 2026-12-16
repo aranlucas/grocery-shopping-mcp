@@ -16,6 +16,8 @@ export function useCartAction(
 
   const submit = useCallback(() => action.submit(app), [action, app]);
 
+  const confirmNotAdded = useCallback(() => action.confirmNotAdded(app), [action, app]);
+
   useEffect((): (() => void) | undefined => {
     if (
       (state.status !== "added" && state.status !== "already_added") ||
@@ -29,5 +31,5 @@ export function useCartAction(
     return () => clearTimeout(timer);
   }, [action, state.status, resetAfterMs]);
 
-  return { state, submit };
+  return { state, submit, confirmNotAdded };
 }

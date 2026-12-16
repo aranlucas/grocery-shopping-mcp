@@ -46,8 +46,9 @@ Prices are estimates and ads can be stale. Confirm store, fulfillment, availabil
 ## Cart safety
 
 - Cart adds need the shopper's approval. Adds default to `PICKUP`; a list prepared from a meal plan keeps that plan's reviewed store and modality.
-- Retrying the same saved list is safe: a completed add returns its receipt instead of adding again. For inline items, pass an `operationId` and reuse it on retries. Deduplication is per OAuth client.
-- `MUTATION_OUTCOME_UNKNOWN` (`recovery: "check_cart"`) means Kroger may have added the items. Check the real Kroger cart before trying again.
+- Retrying the same saved list is safe: a completed add returns its receipt instead of adding again. Receipts are kept per list version, so a list whose items were edited after an add can be added again; Kroger adds to the quantities already in the cart. For inline items, pass an `operationId` and reuse it on retries. Deduplication is per OAuth client.
+- `MUTATION_OUTCOME_UNKNOWN` (`recovery: "check_cart"`) means Kroger may have added the items. Check the real Kroger cart before trying again. If the shopper confirms the items are not there, retry with `confirmedNotAdded: true`; an add that started less than a minute ago still blocks.
+- `CONFLICT` means this list version or `operationId` was already added with different items or fulfillment. Retrying cannot succeed: edit the list, or use a new `operationId` for an intentional new add.
 - Kroger requests time out after 10 seconds. Reads retry once on 502/503/504; cart writes never retry automatically.
 
 ## Deploy
