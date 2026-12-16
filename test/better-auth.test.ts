@@ -6,7 +6,12 @@ import { getProps } from "@/utils/request-identity.js";
 import { APP_VIEW_URI } from "@/utils/view-resource.js";
 import * as composition from "@/composition.js";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { authIdentity, SigningKeys, validateAccessToken } from "@/services/better-auth.js";
+import {
+  authSettings,
+  authIdentity,
+  SigningKeys,
+  validateAccessToken,
+} from "@/services/better-auth.js";
 import { app } from "@/server.js";
 import { krogerToken } from "@/services/kroger-token.js";
 import {
@@ -77,6 +82,30 @@ describe("Better Auth resource server", () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  it("rejects a different configured issuer", () => {
+    expect(() =>
+      authSettings({ ...env, BETTER_AUTH_ISSUER: "https://other.example/api/auth" }),
+    ).toThrow(/BETTER_AUTH_ISSUER/u);
+  });
+
+  it.each(["ES256", "RS384", "EdDSA"] as const)(
+    "rejects %s even with its matching public key",
+    async (algorithm) => {
+      const url = `https://auth.example/${algorithm}`;
+      vi.stubGlobal("fetch", () => fixtureJwksResponse(url, algorithm));
+      const token = await fixtureToken("auth-user", {}, "at+jwt", "fixture-key", algorithm);
+      await expect(
+        Effect.runPromise(
+          validateAccessToken(
+            { ...env, BETTER_AUTH_JWKS_URL: url },
+            env.MCP_RESOURCE_URL,
+            token,
+          ).pipe(Effect.provide(SigningKeys.layer)),
+        ),
+      ).rejects.toMatchObject({ reason: { _tag: "AlgorithmNotAllowed" } });
+    },
+  );
 
   it("publishes the external issuer and scopes and challenges unauthenticated requests", async () => {
     const metadata = await SELF.fetch(`${appOrigin}/.well-known/oauth-protected-resource`);

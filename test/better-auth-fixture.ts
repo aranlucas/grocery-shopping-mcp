@@ -2,25 +2,33 @@ import { env } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { authIdentity } from "@/services/better-auth.js";
 
-const signingKey = generateKeyPair("ES256", { extractable: true });
+const signingKeys = {
+  RS256: generateKeyPair("RS256", { extractable: true }),
+  ES256: generateKeyPair("ES256", { extractable: true }),
+  RS384: generateKeyPair("RS384", { extractable: true }),
+  EdDSA: generateKeyPair("EdDSA", { extractable: true }),
+};
 
-async function fixtureJwks() {
-  const { publicKey } = await signingKey;
+async function fixtureJwks(algorithm: keyof typeof signingKeys) {
+  const { publicKey } = await signingKeys[algorithm];
 
   return {
     keys: [
       {
         ...(await exportJWK(publicKey)),
         kid: "fixture-key",
-        alg: "ES256",
+        alg: algorithm,
         use: "sig",
       },
     ],
   };
 }
 
-export async function fixtureJwksResponse(url: string = env.BETTER_AUTH_JWKS_URL) {
-  const response = Response.json(await fixtureJwks());
+export async function fixtureJwksResponse(
+  url: string = env.BETTER_AUTH_JWKS_URL,
+  algorithm: keyof typeof signingKeys = "RS256",
+) {
+  const response = Response.json(await fixtureJwks(algorithm));
   Object.defineProperty(response, "url", { value: url });
 
   return response;
@@ -31,8 +39,9 @@ export async function fixtureToken(
   claims: JWTPayload = {},
   typ = "at+jwt",
   kid = "fixture-key",
+  algorithm: keyof typeof signingKeys = "RS256",
 ) {
-  const { privateKey } = await signingKey;
+  const { privateKey } = await signingKeys[algorithm];
 
   return new SignJWT({
     sub: subject,
@@ -44,7 +53,7 @@ export async function fixtureToken(
     exp: Math.floor(Date.now() / 1000) + 3600,
     ...claims,
   })
-    .setProtectedHeader({ alg: "ES256", kid, typ })
+    .setProtectedHeader({ alg: algorithm, kid, typ })
     .sign(privateKey);
 }
 

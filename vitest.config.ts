@@ -31,7 +31,7 @@ const miniflare: TestMiniflare = {
   // Miniflare exposes plain variables through `bindings`. Keep test values
   // explicit so CI does not depend on the gitignored .dev.vars file.
   bindings: {
-    BETTER_AUTH_ISSUER: "https://auth.example/api/auth",
+    BETTER_AUTH_ISSUER: "https://auth.aranlucas.workers.dev/api/auth",
     BETTER_AUTH_JWKS_URL: "https://auth.example/api/auth/jwks",
     MCP_RESOURCE_URL: "https://example.com/mcp",
     MCP_ALLOWED_ORIGINS: '["https://client.example"]',

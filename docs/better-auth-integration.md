@@ -17,7 +17,7 @@ Shopping is a resource server. Shared Auth owns login, Kroger linking, consent, 
 
 Use the exact HTTPS `/mcp` URI for `MCP_RESOURCE_URL`, provider resource registration, client resource requests and JWT audience. An origin-only audience is rejected. Auth must allow `mcp:tools` and link the MCP client to this resource. Client provisioning and authorization-server discovery are maintained in Auth; shopping publishes protected-resource metadata at `/.well-known/oauth-protected-resource/mcp` and a root alias.
 
-Access tokens require an asymmetric signature (ES256, RS256 or EdDSA), `at+jwt` type, matching `iss`/`aud`, and `sub`, `client_id`, `scope`, `iat`, `exp` claims. The verified `sub` must be the Auth user ID used by the private RPC. ID tokens, opaque tokens, sender-constrained tokens and missing subjects are rejected. `mcp:tools` is an application scope, not a standard scope name.
+Access tokens require an RS256 signature from the exact issuer above, `at+jwt` type, matching `iss`/`aud`, and `sub`, `client_id`, `scope`, `iat`, `exp` claims. The verified `sub` must be the Auth user ID used by the private RPC. ID tokens, opaque tokens, sender-constrained tokens and missing subjects are rejected. `mcp:tools` is an application scope, not a standard scope name.
 
 Shopping data and Durable Object names use a stable serialization of `(issuer, subject)`; OAuth client identity is separate and scopes cart journal entries. Local JWT verification observes expiry but does not provide immediate central-session revocation.
 

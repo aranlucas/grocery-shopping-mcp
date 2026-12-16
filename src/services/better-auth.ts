@@ -29,7 +29,7 @@ const httpsUrl = Schema.String.check(
 );
 
 const settingsSchema = Schema.Struct({
-  BETTER_AUTH_ISSUER: httpsUrl,
+  BETTER_AUTH_ISSUER: Schema.Literal("https://auth.aranlucas.workers.dev/api/auth"),
   BETTER_AUTH_JWKS_URL: httpsUrl,
 });
 
@@ -103,7 +103,7 @@ export const validateAccessToken = Effect.fnUntraced(function* (
   const { claims } = yield* Jwt.verifyWithKeySet(accessClaimsSchema, Redacted.make(token), {
     issuer,
     audience: resource,
-    algorithms: ["EdDSA", "ES256", "RS256"],
+    algorithms: ["RS256"],
     typ: "at+jwt",
     requiredClaims: ["sub", "exp", "iat"],
   }).pipe(Effect.provide(SigningKeys.get(jwksUrl)), Effect.provide(signatures));
