@@ -11,15 +11,13 @@ export const weeklyDealWarningCodeSchema = Schema.Literals([
   "print_ad_failed",
   "print_ad_partial",
   "print_ad_offers_partial",
-  "search_augmentation_failed",
-  "search_augmentation_partial",
   "search_partial",
   "search_failed",
   "cache_served",
+  "cache_refreshing",
   "cache_read_failed",
   "live_refresh_partial",
   "cache_write_failed",
-  "live_refresh_failed",
 ]);
 
 const warningDetailValueSchema = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]);
@@ -184,9 +182,6 @@ export const normalizedWeeklyDealsMetaSchema = Schema.Struct({
   pageCount: Schema.optional(
     Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
   ),
-  augmentedCount: Schema.optional(
-    Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0)),
-  ),
   degraded: Schema.mutableKey(Schema.optional(Schema.Boolean)),
   failedTermCount: Schema.mutableKey(
     Schema.optional(Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0))),
@@ -236,7 +231,7 @@ export const cacheWeeklyDealsResultSchema = Schema.Struct({
 });
 
 export const weeklyDealCacheEntrySchema = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(2),
   createdAt: Schema.Finite,
   freshUntil: Schema.Finite,
   staleUntil: Schema.Finite,

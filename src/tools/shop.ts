@@ -4,13 +4,13 @@ import { registerEffectAppTool } from "../utils/effect-mcp.js";
 import type { McpRegistration } from "../utils/effect-mcp.js";
 import { Schema, Effect } from "effect";
 
-import { appResult } from "../app-results.js";
+import { productOptionsResult } from "../app-results.js";
 import { notFoundError, validationError } from "../errors.js";
 import type { KrogerClients } from "../services/kroger/client.js";
 import { toProductData } from "../services/kroger/product-data.js";
 import { searchProductsForTerms } from "../services/kroger/search.js";
 import type { WeeklyDealsCache } from "../services/weekly-deals/cache.js";
-import { formatProductSearchMarkdown } from "../utils/format-response.js";
+import { formatProductSearchMarkdown, truncateIngredients } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
 import { resolveLocation } from "../utils/resolve-location.js";
 import type { PantryStore, PreferredLocationStore } from "../utils/shopping-store.js";
@@ -172,7 +172,9 @@ export function registerShopTools(
                     ...toProductData(product),
                     declarations: product.manufacturerDeclarations,
                     allergens: product.allergensDescription,
-                    ingredients: product.nutritionInformation?.ingredientStatement,
+                    ingredients: truncateIngredients(
+                      product.nutritionInformation?.ingredientStatement,
+                    ),
                   }))
                 : [],
             failed: result.status === "failed",
@@ -203,7 +205,7 @@ export function registerShopTools(
 
         return {
           content: [{ type: "text" as const, text }],
-          ...appResult("search_products", { results: groups, totalProducts }),
+          ...productOptionsResult({ results: groups, totalProducts }),
         };
       }),
   );

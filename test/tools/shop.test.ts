@@ -3,7 +3,7 @@ import { productClientWith } from "@test/kroger-clients.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "@/services/kroger/product.js";
-import { appPayloadSchemas } from "@/app-results.js";
+import { appPayloadSchemas, parseAppResult } from "@/app-results.js";
 import {
   getCapturedHandler,
   getCapturedTool,
@@ -179,6 +179,42 @@ describe("shop_for_items product options", () => {
     expect(result.text).toContain("allergens: Contains milk");
     expect(result.text).toContain("ingredients: Milk, lactase");
     expect(result.text).toContain("$2.99 (was $3.49)");
+  });
+
+  it("sends image and page links to the app without putting them in model-visible data", async () => {
+    const { call } = await setup([
+      product(1, {
+        productPageURI: "/p/milk/0000000000001",
+        images: [{ default: true, sizes: [{ size: "small", url: "https://www.kroger.com/i/1" }] }],
+      }),
+    ]);
+
+    const result = await call({ items: [{ name: "milk" }] });
+
+    expect(JSON.stringify(result.structuredContent)).not.toContain("https://");
+    expect(parseAppResult(result)).toMatchObject({
+      results: [
+        {
+          products: [
+            {
+              imageUrl: "https://www.kroger.com/i/1",
+              url: "https://www.kroger.com/p/milk/0000000000001",
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("caps a long ingredient statement and shows that it was cut", async () => {
+    const { call } = await setup([
+      product(1, { nutritionInformation: { ingredientStatement: `Milk, ${"x".repeat(2000)}` } }),
+    ]);
+
+    const [option] = options(await call({ items: [{ name: "milk" }] })).results[0].products;
+
+    expect(option.ingredients).toMatch(/^Milk, x+…$/);
+    expect(option.ingredients?.length).toBeLessThanOrEqual(301);
   });
 
   it("returns fewer than five when the catalog has fewer eligible choices", async () => {

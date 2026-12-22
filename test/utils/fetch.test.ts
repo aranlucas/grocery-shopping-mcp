@@ -1,7 +1,13 @@
 import { Effect } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { describe, expect, it, vi } from "vitest";
-import { abortWith, provideFetch, withReadRetry, type WebFetch } from "@/utils/fetch.js";
+import {
+  abortWith,
+  fetchWebText,
+  provideFetch,
+  withReadRetry,
+  type WebFetch,
+} from "@/utils/fetch.js";
 
 /** Send one request through a retrying Effect HTTP client over `transport`. */
 function send(request: Request, transport: WebFetch) {
@@ -64,5 +70,31 @@ describe("selective read retry", () => {
       send(new Request("https://gateway.example/pantry", { signal: controller.signal }), transport),
     ).rejects.toThrow("request cancelled");
     expect(transport).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("fetchWebText", () => {
+  it("stops a body that stalls after its headers", async () => {
+    const controller = new AbortController();
+    const bodyStarted = Promise.withResolvers<Request>();
+
+    const transport: WebFetch = async (outgoing) => {
+      bodyStarted.resolve(outgoing);
+
+      return new Response(new ReadableStream({ pull: () => new Promise(() => {}) }));
+    };
+
+    const read = Effect.runPromise(
+      fetchWebText(
+        new Request("https://ads.example/page", { signal: controller.signal }),
+        transport,
+      ),
+    );
+
+    const outgoing = await bodyStarted.promise;
+    controller.abort(new Error("deadline"));
+
+    await expect(read).rejects.toThrow("deadline");
+    expect(outgoing.signal.aborted).toBe(true);
   });
 });

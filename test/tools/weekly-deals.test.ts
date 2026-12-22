@@ -17,6 +17,7 @@ import {
   type WeeklyDealsCacheEntry,
 } from "@/services/weekly-deals/schema.js";
 import type { PreferredLocation } from "@/domain/shopping.js";
+import type { WaitUntil } from "@/services/kroger/client.js";
 import type { KvLike } from "@/utils/kv.js";
 import type { PreferredLocationStore } from "@/utils/shopping-store.js";
 import { fromPromises } from "@test/promise-ports.js";
@@ -26,7 +27,6 @@ import { formatWeeklyDealsToolResponse, registerWeeklyDealsTools } from "@/tools
 import {
   addWeeklyDealsWarning as addCacheWarning,
   buildWeeklyDealsCacheKey,
-  getLatestCircularEndTime,
   parseWeeklyDealsCacheEntry as parseCacheEntry,
   createWeeklyDealsCache,
 } from "@/services/weekly-deals/cache.js";
@@ -87,7 +87,7 @@ function makeCacheEntry(overrides: Partial<WeeklyDealsCacheEntry> = {}): WeeklyD
   const now = Date.now();
 
   return {
-    version: 1,
+    version: 2,
     createdAt: now,
     freshUntil: now + 60_000,
     staleUntil: now + 120_000,
@@ -104,16 +104,16 @@ describe("buildWeeklyDealsCacheKey", () => {
   it("builds key with all params", () => {
     const key = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 50,
-      pageLimit: 2,
+      limit: 40,
+      pageLimit: 3,
     });
 
-    expect(key).toBe("qfc|weekly-deals|v1|loc:70500847|limit:50|pages:2");
+    expect(key).toBe("qfc|weekly-deals|v2|loc:70500847|limit:40|pages:3");
   });
 
   it("uses 'default' when locationId is undefined", () => {
-    const key = buildWeeklyDealsCacheKey({ limit: 50, pageLimit: 2 });
-    expect(key).toBe("qfc|weekly-deals|v1|loc:default|limit:50|pages:2");
+    const key = buildWeeklyDealsCacheKey({ limit: 40, pageLimit: 3 });
+    expect(key).toBe("qfc|weekly-deals|v2|loc:default|limit:40|pages:3");
   });
 });
 
@@ -127,7 +127,7 @@ describe("parseCacheEntry", () => {
   });
 
   it("returns null when version is wrong", () => {
-    const entry = { ...makeCacheEntry(), version: 2 };
+    const entry = { ...makeCacheEntry(), version: 1 };
     expect(parseCacheEntry(JSON.stringify(entry))).toBeNull();
   });
 
@@ -150,7 +150,7 @@ describe("parseCacheEntry", () => {
     const entry = makeCacheEntry();
     const result = parseCacheEntry(JSON.stringify(entry));
     expect(result).not.toBeNull();
-    expect(result?.version).toBe(1);
+    expect(result?.version).toBe(2);
     expect(result?.freshUntil).toBe(entry.freshUntil);
     expect(result?.staleUntil).toBe(entry.staleUntil);
   });
@@ -174,39 +174,6 @@ describe("parseCacheEntry", () => {
     };
 
     expect(parseCacheEntry(JSON.stringify(entry))).toBeNull();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// getLatestCircularEndTime
-// ---------------------------------------------------------------------------
-
-describe("getLatestCircularEndTime", () => {
-  it("returns null when no circulars present", () => {
-    const result = makeMinimalResult();
-    expect(getLatestCircularEndTime(result)).toBeNull();
-  });
-
-  it("returns end time from shoppableCircular when only shoppable exists", () => {
-    const endDate = "2025-01-08T00:00:00Z";
-
-    const result = makeMinimalResult({
-      shoppableCircular: makeCircular(endDate),
-    });
-
-    expect(getLatestCircularEndTime(result)).toBe(Date.parse(endDate));
-  });
-
-  it("returns the later end time when both circulars exist", () => {
-    const printEnd = "2025-01-07T00:00:00Z";
-    const shoppableEnd = "2025-01-09T00:00:00Z";
-
-    const result = makeMinimalResult({
-      printCircular: makeCircular(printEnd),
-      shoppableCircular: makeCircular(shoppableEnd),
-    });
-
-    expect(getLatestCircularEndTime(result)).toBe(Date.parse(shoppableEnd));
   });
 });
 
@@ -326,7 +293,6 @@ describe("formatWeeklyDealsToolResponse", () => {
       warnings: [
         {
           code: "live_refresh_partial",
-          details: { action: "not_cached" },
         },
       ],
       meta: { degraded: true, failedTermCount: 1 },
@@ -447,7 +413,7 @@ function makeFreshCacheEntry(data: QfcDealsApiResponse): WeeklyDealsCacheEntry {
   const now = Date.now();
 
   return {
-    version: 1,
+    version: 2,
     createdAt: now,
     freshUntil: now + 60_000,
     staleUntil: now + 120_000,
@@ -459,7 +425,7 @@ function makeStaleCacheEntry(data: QfcDealsApiResponse): WeeklyDealsCacheEntry {
   const now = Date.now();
 
   return {
-    version: 1,
+    version: 2,
     createdAt: now - 200_000,
     freshUntil: now - 100_000,
     staleUntil: now + 60_000,
@@ -488,6 +454,7 @@ const DEFAULT_PREFERRED_LOCATION: PreferredLocation = {
 function makeWeeklyDealsContext(
   kv: KvLike | null = null,
   preferredLocation: PreferredLocation | null = DEFAULT_PREFERRED_LOCATION,
+  waitUntil?: WaitUntil,
 ) {
   const server = capturingServer(capturedWeeklyDealsTools, () => weeklyDealsAuthState.authContext);
 
@@ -511,6 +478,7 @@ function makeWeeklyDealsContext(
       preferredLocation: preferredLocationStore,
       productClient,
       weeklyDealsCache,
+      waitUntil,
     }),
   };
 }
@@ -539,6 +507,13 @@ function isErrorResult(result: TestToolResult): boolean {
   return result.isError;
 }
 
+async function dealsPage(offset: number) {
+  return parseToolPayload(
+    appPayloadSchemas.get_weekly_deals,
+    await getWeeklyDealsHandler()({ storeId: "70500034", limit: 3, offset }),
+  );
+}
+
 describe("get_weekly_deals handler", () => {
   beforeEach(() => {
     capturedWeeklyDealsTools.length = 0;
@@ -554,12 +529,12 @@ describe("get_weekly_deals handler", () => {
 
   const TEST_STORE_ID = DEFAULT_PREFERRED_LOCATION.locationId;
   // Explicit storeId bypasses preferred-store resolution for tests that don't care about it.
-  const DEFAULT_ARGS = { storeId: TEST_STORE_ID, limit: 50, pageLimit: 2 };
+  const DEFAULT_ARGS = { storeId: TEST_STORE_ID, limit: 40, pageLimit: 3 };
 
   const CACHE_KEY_PARAMS = {
     locationId: TEST_STORE_ID,
-    limit: 50,
-    pageLimit: 2,
+    limit: 40,
+    pageLimit: 3,
   };
 
   it("returns cached deals without calling the API when a fresh KV cache entry exists", async () => {
@@ -594,86 +569,178 @@ describe("get_weekly_deals handler", () => {
     expect(store.size).toBe(1);
   });
 
-  it("keeps cached deals fresh through the circular and retains a 48-hour stale fallback", async () => {
+  it("refreshes a running ad every six hours and drops the entry when the ad ends", async () => {
     const eventEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const liveData = makeMinimalDealsResponse({
-      printCircular: makeCircular(eventEnd),
-    });
-
-    mockGetQfcWeeklyDeals.mockResolvedValue(liveData);
+    mockGetQfcWeeklyDeals.mockResolvedValue(
+      makeMinimalDealsResponse({ printCircular: makeCircular(eventEnd) }),
+    );
     const { kv, store } = makeKV();
+    const before = Date.now();
 
     registerWeeklyDealsForTest(makeWeeklyDealsContext(kv));
-
     await getWeeklyDealsHandler()(DEFAULT_ARGS);
 
-    const rawEntry = [...store.values()][0];
-    const entry = parseCacheEntry(rawEntry);
-    const expectedFreshUntil = Date.parse(eventEnd);
-    const expectedStaleUntil = expectedFreshUntil + 48 * 60 * 60 * 1000;
+    const entry = parseCacheEntry([...store.values()][0]);
 
-    expect(entry?.freshUntil).toBe(expectedFreshUntil);
-    expect(entry?.staleUntil).toBe(expectedStaleUntil);
+    expect((entry?.freshUntil ?? 0) - before).toBeGreaterThanOrEqual(6 * 60 * 60 * 1000);
+    expect((entry?.freshUntil ?? 0) - before).toBeLessThan(6 * 60 * 60 * 1000 + 60_000);
+    expect(entry?.staleUntil).toBe(Date.parse(eventEnd));
     expect(kv.put).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
-      expiration: Math.ceil(expectedStaleUntil / 1000),
+      expiration: Math.ceil(Date.parse(eventEnd) / 1000),
     });
   });
 
-  it("serves stale cache with a warning when live fetch fails and a stale entry exists", async () => {
-    const staleData = makeMinimalDealsResponse({
-      deals: [{ id: "s1", title: "Stale Deal", price: "$2.00", source: "print" }],
-    });
-
-    const { kv, store } = makeKV();
-    const cacheKey = buildWeeklyDealsCacheKey(CACHE_KEY_PARAMS);
-    store.set(cacheKey, JSON.stringify(makeStaleCacheEntry(staleData)));
-
-    mockGetQfcWeeklyDeals.mockRejectedValue(new Error("network timeout"));
-
-    registerWeeklyDealsForTest(makeWeeklyDealsContext(kv));
-
-    const result = await getWeeklyDealsHandler()(DEFAULT_ARGS);
-
-    expect(isErrorResult(result)).toBe(false);
-    expect(textFromResult(result)).toContain("Stale Deal");
-    expect(textFromResult(result)).toContain("stale");
-  });
-
-  it("serves stale cache when a live refresh is partial and does not replace it", async () => {
-    const staleData = makeMinimalDealsResponse({
-      deals: [{ id: "s1", title: "Stale Deal", price: "$2.00", source: "print" }],
-    });
-
-    const { kv, store } = makeKV();
-    const cacheKey = buildWeeklyDealsCacheKey(CACHE_KEY_PARAMS);
-    store.set(cacheKey, JSON.stringify(makeStaleCacheEntry(staleData)));
-    const originalCache = store.get(cacheKey);
+  it("keeps search-derived deals for an hour, not until the unreadable ad ends", async () => {
+    const eventEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     mockGetQfcWeeklyDeals.mockResolvedValue(
       makeMinimalDealsResponse({
-        deals: [
-          {
-            id: "partial",
-            title: "Partial Deal",
-            price: "$1.00",
-            source: "search_api",
-          },
-        ],
-        warnings: [legacyWarning("Weekly deal search was partial.")],
-        meta: { degraded: true, failedTermCount: 1 },
+        sourceMode: "search_api",
+        printCircular: makeCircular(eventEnd),
       }),
     );
+    const { kv, store } = makeKV();
 
     registerWeeklyDealsForTest(makeWeeklyDealsContext(kv));
+    await getWeeklyDealsHandler()(DEFAULT_ARGS);
 
-    const result = await getWeeklyDealsHandler()(DEFAULT_ARGS);
+    const entry = parseCacheEntry([...store.values()][0]);
 
-    expect(isErrorResult(result)).toBe(false);
-    expect(textFromResult(result)).toContain("Stale Deal");
-    expect(textFromResult(result)).toContain("partial");
-    expect(textFromResult(result)).not.toContain("Partial Deal");
-    expect(store.get(cacheKey)).toBe(originalCache);
+    expect(entry?.staleUntil).toBeLessThanOrEqual(Date.now() + 60 * 60 * 1000);
+  });
+
+  describe("with a stale entry whose ad is still running", () => {
+    const staleDeals = makeMinimalDealsResponse({
+      deals: [{ id: "s1", title: "Stale Deal", price: "$2.00", source: "print" }],
+    });
+
+    function setup() {
+      const { kv, store } = makeKV();
+      const cacheKey = buildWeeklyDealsCacheKey(CACHE_KEY_PARAMS);
+      store.set(cacheKey, JSON.stringify(makeStaleCacheEntry(staleDeals)));
+      const background: Promise<unknown>[] = [];
+      registerWeeklyDealsForTest(
+        makeWeeklyDealsContext(kv, DEFAULT_PREFERRED_LOCATION, (task) => background.push(task)),
+      );
+
+      return {
+        call: () => getWeeklyDealsHandler()(DEFAULT_ARGS),
+        cached: () => store.get(cacheKey) ?? "",
+        settled: () => Promise.all(background),
+      };
+    }
+
+    it("answers before the refresh finishes, then replaces the entry", async () => {
+      const live = Promise.withResolvers<QfcDealsApiResponse>();
+      mockGetQfcWeeklyDeals.mockReturnValue(live.promise);
+      const { call, cached, settled } = setup();
+
+      const result = await call();
+
+      expect(textFromResult(result)).toContain("Stale Deal");
+      expect(result.structuredContent).toMatchObject({ cache: { state: "stale" }, warnings: [] });
+
+      live.resolve(makeMinimalDealsResponse());
+      await settled();
+
+      expect(cached()).toContain("Bananas");
+      expect(cached()).not.toContain("Stale Deal");
+    });
+
+    it("refreshes only from the ad, so product searches cannot replace its prices", async () => {
+      mockGetQfcWeeklyDeals.mockResolvedValue(makeMinimalDealsResponse());
+      const { call, settled } = setup();
+
+      await call();
+      await settled();
+
+      expect(mockGetQfcWeeklyDeals.mock.calls[0]?.[0]?.searchProducts).toBeUndefined();
+    });
+
+    it.each([
+      ["fails", () => mockGetQfcWeeklyDeals.mockRejectedValue(new Error("network timeout"))],
+      [
+        "is partial",
+        () =>
+          mockGetQfcWeeklyDeals.mockResolvedValue(
+            makeMinimalDealsResponse({ meta: { degraded: true } }),
+          ),
+      ],
+    ])("keeps the entry and does not retry on the next call when it %s", async (_, arrange) => {
+      arrange();
+      const { call, cached, settled } = setup();
+      const original = cached();
+
+      await call();
+      await settled();
+      await call();
+      await settled();
+
+      expect(cached()).toBe(original);
+      expect(mockGetQfcWeeklyDeals).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("leaves out cached offers that ended before the rest of the ad", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-26T18:00:00Z"), toFake: ["Date"] });
+
+    const { kv, store } = makeKV();
+    store.set(
+      buildWeeklyDealsCacheKey(CACHE_KEY_PARAMS),
+      JSON.stringify(
+        makeFreshCacheEntry(
+          makeMinimalDealsResponse({
+            printCircular: makeCircular("2026-12-30T07:59:59Z", "2026-12-16T08:00:00Z"),
+            deals: [
+              { id: "1", title: "Spiral Ham", source: "print", validTill: "2026-12-25" },
+              { id: "2", title: "Red Cherries", source: "print", validTill: "2026-12-29" },
+              { id: "3", title: "New Year Roast", source: "print", validFrom: "2026-12-27" },
+            ],
+          }),
+        ),
+      ),
+    );
+    registerWeeklyDealsForTest(makeWeeklyDealsContext(kv));
+
+    try {
+      const { deals } = parseToolPayload(
+        appPayloadSchemas.get_weekly_deals,
+        await getWeeklyDealsHandler()(DEFAULT_ARGS),
+      );
+
+      expect(deals.map((deal) => deal.title)).toEqual(["Red Cherries"]);
+
+      // 11 p.m. on the 29th in Seattle is already the 30th in UTC; the offer still holds.
+      vi.setSystemTime(new Date("2026-12-30T07:00:00Z"));
+      store.set(
+        buildWeeklyDealsCacheKey(CACHE_KEY_PARAMS),
+        (store.get(buildWeeklyDealsCacheKey(CACHE_KEY_PARAMS)) ?? "").replaceAll(
+          /"(freshUntil|staleUntil)":\d+/g,
+          `"$1":${Date.now() + 60_000}`,
+        ),
+      );
+
+      expect(textFromResult(await getWeeklyDealsHandler()(DEFAULT_ARGS))).toContain("Red Cherries");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pages through deals from structured data alone", async () => {
+    mockGetQfcWeeklyDeals.mockResolvedValue(
+      makeMinimalDealsResponse({
+        deals: Array.from({ length: 5 }, (_, index) => ({
+          id: `d${index}`,
+          title: `Offer ${index}`,
+          source: "print" as const,
+        })),
+      }),
+    );
+    registerWeeklyDealsForTest(makeWeeklyDealsContext(makeKV().kv));
+
+    expect(await dealsPage(0)).toMatchObject({ total: 5, nextOffset: 3 });
+    expect((await dealsPage(3)).nextOffset).toBeUndefined();
   });
 
   it("returns a partial live refresh without caching it when there is no stale entry", async () => {
@@ -776,8 +843,8 @@ describe("get_weekly_deals handler", () => {
 
     await getWeeklyDealsHandler()({
       storeId: "12345678",
-      limit: 50,
-      pageLimit: 2,
+      limit: 40,
+      pageLimit: 3,
     });
 
     expect(mockGetQfcWeeklyDeals).toHaveBeenCalledWith(
@@ -810,7 +877,7 @@ describe("get_weekly_deals handler", () => {
 
     registerWeeklyDealsForTest(makeWeeklyDealsContext(kv, DEFAULT_PREFERRED_LOCATION));
 
-    await getWeeklyDealsHandler()({ limit: 50, pageLimit: 2 });
+    await getWeeklyDealsHandler()({ limit: 40, pageLimit: 3 });
 
     expect(mockGetQfcWeeklyDeals).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -825,7 +892,7 @@ describe("get_weekly_deals handler", () => {
 
     registerWeeklyDealsForTest(makeWeeklyDealsContext(kv, null));
 
-    const result = await getWeeklyDealsHandler()({ limit: 50, pageLimit: 2 });
+    const result = await getWeeklyDealsHandler()({ limit: 40, pageLimit: 3 });
 
     expect(isErrorResult(result)).toBe(true);
     expect(textFromResult(result)).toContain("No store set");

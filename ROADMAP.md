@@ -18,7 +18,6 @@
 
 ## Known bugs
 
-- A failed print-ad fetch caches the weaker search-based deals as fresh until the ad week ends.
 - Weekly-deal warnings pass raw upstream error text (URLs, response bodies) to the model and the shared cache. Ad and catalog text outside `shop_for_items` is not marked as untrusted data.
 - `get_shopping_list` with no arguments, and the pantry and equipment reads, return every row with no limit.
 - Removing or replacing a meal leaves its ingredient decisions in the plan; if the ingredient returns with the same amount, it shows as already reviewed.

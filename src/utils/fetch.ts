@@ -1,5 +1,5 @@
-import { Duration, Effect, Option } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { Duration, Effect } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 export type WebFetch = (request: Request) => Promise<Response>;
 
@@ -75,12 +75,24 @@ export function withReadRetry<E, R>(
   );
 }
 
-/** Run a Web Request through Effect HTTP while honoring the request's signal. */
-export function fetchWebResponse(request: Request, transport?: WebFetch) {
+/**
+ * Run a Web Request through Effect HTTP and read its body. The request's signal
+ * covers both, so a body that stalls after its headers still meets the deadline.
+ */
+export function fetchWebText(
+  request: Request,
+  transport: WebFetch = (outgoing) => fetch(outgoing),
+) {
   return HttpClient.execute(HttpClientRequest.fromWeb(request)).pipe(
-    Effect.map((response) => Option.getOrThrow(HttpClientResponse.toWeb(response))),
+    Effect.flatMap((response) =>
+      Effect.map(response.text, (text) => ({ status: response.status, text })),
+    ),
     Effect.mapError((error) => error.reason.cause ?? error),
     abortWith(request.signal),
-    provideFetch(transport),
+    provideFetch((outgoing) =>
+      transport(
+        new Request(outgoing, { signal: AbortSignal.any([outgoing.signal, request.signal]) }),
+      ),
+    ),
   );
 }

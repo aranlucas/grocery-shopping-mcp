@@ -4,6 +4,7 @@ import { WEEKLY_DEALS_FETCH } from "../services/weekly-deals/service.js";
 import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
 
 import { formatWeeklyDealWarnings } from "../services/weekly-deals/format.js";
+import { sortDealsByCategory } from "../utils/deal-category.js";
 import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
 
 const MEAL_PLANNING_DEAL_LIMIT = 10;
@@ -31,18 +32,12 @@ function formatMealPlanningDeals(
   data: QfcDealsApiResponse,
   cacheState: "miss" | "fresh" | "stale",
 ) {
-  const deals = data.deals.slice(0, MEAL_PLANNING_DEAL_LIMIT);
+  const deals = sortDealsByCategory(data.deals).slice(0, MEAL_PLANNING_DEAL_LIMIT);
 
   const parts = [
     `\nWeekly deals (QFC/Kroger): storeId=${data.locationId} | cache=${cacheState}`,
     `Showing ${deals.length} of ${data.deals.length} offers. Sale items are not in the pantry; confirm exact products and prices with search_products before create_shopping_list.`,
   ];
-
-  if (cacheState === "stale") {
-    parts.push(
-      "This cached ad is stale; offers may have ended. Confirm current prices with search_products.",
-    );
-  }
 
   for (const warning of formatWeeklyDealWarnings(data.warnings)) {
     parts.push(`Warning: ${warning}`);

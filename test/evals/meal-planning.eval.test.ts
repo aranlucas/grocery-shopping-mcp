@@ -29,13 +29,13 @@ import { buildWeeklyDealsCacheKey } from "@/services/weekly-deals/cache.js";
 
 const CACHE_KEY = buildWeeklyDealsCacheKey({
   locationId: DEFAULT_STORE_ID,
-  limit: 50,
-  pageLimit: 2,
+  limit: 40,
+  pageLimit: 3,
 });
 
 const DEAL_START = "2026-09-09";
 
-const DEAL_END = "2026-09-15";
+const DEAL_END = "2099-09-15";
 
 function dealsData(
   deals = conciseDeals(10),
@@ -76,7 +76,7 @@ async function seedDeals(
   const now = Date.now();
 
   const entry: WeeklyDealsCacheEntry = {
-    version: 1,
+    version: 2,
     createdAt: now,
     freshUntil: now + 60 * 60 * 1000,
     staleUntil: now + 2 * 60 * 60 * 1000,
@@ -174,7 +174,7 @@ describe("meal planning weekly deals (wire eval)", () => {
     expect(stub.cartPuts).toHaveLength(0);
   });
 
-  it("surfaces a refresh warning when stale cached deals cannot refresh", async () => {
+  it("keeps serving a running ad when its background refresh fails", async () => {
     await seedDeals(
       {
         freshUntil: Date.now() - 60_000,
@@ -190,11 +190,7 @@ describe("meal planning weekly deals (wire eval)", () => {
     });
 
     const text = contentText(result);
-    // Failed product searches must not become a cacheable empty success. The
-    // shared loader preserves the usable stale entry and exposes the refresh
-    // failure as a warning.
     expect(text).toContain("cache=stale");
-    expect(text).toContain("Live refresh failed; served stale KV cache.");
     expect(text).toContain("Kroger 2% Reduced Fat Milk");
     expect(text).toContain("Member prices require a loyalty card.");
   });
