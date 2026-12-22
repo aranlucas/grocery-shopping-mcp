@@ -37,8 +37,6 @@ const OTHER_STORE = {
 
 const CACHE_KEY = buildWeeklyDealsCacheKey({
   locationId: STORE_ID,
-  limit: 40,
-  pageLimit: 3,
 });
 
 function dealsResponse(overrides: Partial<QfcDealsApiResponse> = {}): QfcDealsApiResponse {
@@ -98,7 +96,7 @@ describe("shopping profile with weekly deals", () => {
     const now = Date.now();
 
     const entry: WeeklyDealsCacheEntry = {
-      version: 2,
+      version: 3,
       createdAt: now,
       freshUntil: now + 60_000,
       staleUntil: now + 120_000,
@@ -132,8 +130,6 @@ describe("shopping profile with weekly deals", () => {
     expect(fetchDeals).toHaveBeenCalledWith(
       expect.objectContaining({
         locationId: STORE_ID,
-        limit: 40,
-        pageLimit: 3,
       }),
     );
     expect(cache.has(CACHE_KEY)).toBe(true);

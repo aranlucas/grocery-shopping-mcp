@@ -32,17 +32,14 @@ function hasEnded(validTill: string | undefined, now: number, today: string): bo
 }
 
 /**
- * Keeps the offers that can be bought now. Offers in one ad end on different
- * days, so a cached ad that is still running can hold offers that are over.
+ * Tells which offers can be bought now. Offers in one ad end on different days,
+ * so a cached ad that is still running can hold offers that are over.
  */
-export function withCurrentDeals(
-  data: QfcDealsApiResponse,
+export function currentDealFilter(
+  data: Pick<QfcDealsApiResponse, "printCircular">,
   now: number = Date.now(),
-): QfcDealsApiResponse {
+): (deal: NormalizedWeeklyDeal) => boolean {
   const today = storeDate(now, data.printCircular?.timezone ?? STORE_TIME_ZONE);
 
-  const isCurrent = (deal: NormalizedWeeklyDeal) =>
-    hasStarted(deal.validFrom, now, today) && !hasEnded(deal.validTill, now, today);
-
-  return { ...data, deals: data.deals.filter(isCurrent) };
+  return (deal) => hasStarted(deal.validFrom, now, today) && !hasEnded(deal.validTill, now, today);
 }

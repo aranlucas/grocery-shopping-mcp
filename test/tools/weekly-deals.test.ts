@@ -8,7 +8,11 @@ import {
   type TestToolConfig,
   type TestToolHandler as ToolHandler,
 } from "@test/v2-tool-handler.js";
-import type { getQfcWeeklyDeals, QfcDealsApiResponse } from "@/services/qfc-weekly-deals.js";
+import type {
+  getQfcWeeklyDeals,
+  QfcDealsApiResponse,
+  readOfferPrices,
+} from "@/services/qfc-weekly-deals.js";
 import { capturingServer } from "@test/capturing-server.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +21,7 @@ import {
   type WeeklyDealsCacheEntry,
 } from "@/services/weekly-deals/schema.js";
 import type { PreferredLocation } from "@/domain/shopping.js";
+import type { DealCategory } from "@/utils/deal-category.js";
 import type { WaitUntil } from "@/services/kroger/client.js";
 import type { KvLike } from "@/utils/kv.js";
 import type { PreferredLocationStore } from "@/utils/shopping-store.js";
@@ -33,6 +38,10 @@ import {
 import { createWeeklyDealsLoader } from "@/services/weekly-deals/runtime.js";
 
 type TextContent = { type: "text"; text: string };
+
+type ShownDeal = { title: string; price?: string };
+
+type DealsArgs = { category?: DealCategory; limit?: number; offset?: number };
 
 type AuthState = { authContext: { props: Props } | undefined };
 
@@ -87,7 +96,7 @@ function makeCacheEntry(overrides: Partial<WeeklyDealsCacheEntry> = {}): WeeklyD
   const now = Date.now();
 
   return {
-    version: 2,
+    version: 3,
     createdAt: now,
     freshUntil: now + 60_000,
     staleUntil: now + 120_000,
@@ -104,16 +113,14 @@ describe("buildWeeklyDealsCacheKey", () => {
   it("builds key with all params", () => {
     const key = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 40,
-      pageLimit: 3,
     });
 
-    expect(key).toBe("qfc|weekly-deals|v2|loc:70500847|limit:40|pages:3");
+    expect(key).toBe("qfc|weekly-deals|v3|loc:70500847");
   });
 
   it("uses 'default' when locationId is undefined", () => {
-    const key = buildWeeklyDealsCacheKey({ limit: 40, pageLimit: 3 });
-    expect(key).toBe("qfc|weekly-deals|v2|loc:default|limit:40|pages:3");
+    const key = buildWeeklyDealsCacheKey({});
+    expect(key).toBe("qfc|weekly-deals|v3|loc:default");
   });
 });
 
@@ -150,7 +157,7 @@ describe("parseCacheEntry", () => {
     const entry = makeCacheEntry();
     const result = parseCacheEntry(JSON.stringify(entry));
     expect(result).not.toBeNull();
-    expect(result?.version).toBe(2);
+    expect(result?.version).toBe(3);
     expect(result?.freshUntil).toBe(entry.freshUntil);
     expect(result?.staleUntil).toBe(entry.staleUntil);
   });
@@ -394,6 +401,11 @@ type CapturedTool = {
 
 const mockGetQfcWeeklyDeals = vi.fn<typeof getQfcWeeklyDeals>();
 
+const mockReadOfferPrices = vi.fn<typeof readOfferPrices>();
+
+/** Stands in for the request budget of one invocation. */
+const READS_PER_CALL = 4;
+
 const capturedWeeklyDealsTools: CapturedTool[] = [];
 
 function makeMinimalDealsResponse(
@@ -413,7 +425,7 @@ function makeFreshCacheEntry(data: QfcDealsApiResponse): WeeklyDealsCacheEntry {
   const now = Date.now();
 
   return {
-    version: 2,
+    version: 3,
     createdAt: now,
     freshUntil: now + 60_000,
     staleUntil: now + 120_000,
@@ -425,7 +437,7 @@ function makeStaleCacheEntry(data: QfcDealsApiResponse): WeeklyDealsCacheEntry {
   const now = Date.now();
 
   return {
-    version: 2,
+    version: 3,
     createdAt: now - 200_000,
     freshUntil: now - 100_000,
     staleUntil: now + 60_000,
@@ -456,6 +468,15 @@ function makeWeeklyDealsContext(
   preferredLocation: PreferredLocation | null = DEFAULT_PREFERRED_LOCATION,
   waitUntil?: WaitUntil,
 ) {
+  mockReadOfferPrices.mockImplementation(async ({ data, offers }) => ({
+    deals: data.deals.map((deal) =>
+      offers.slice(0, READS_PER_CALL).some(({ id }) => id === deal.id)
+        ? { ...deal, price: `$${deal.id}`, readAt: Date.now() }
+        : deal,
+    ),
+    tally: { failed: 0, total: Math.min(offers.length, READS_PER_CALL) },
+  }));
+
   const server = capturingServer(capturedWeeklyDealsTools, () => weeklyDealsAuthState.authContext);
 
   const productClient = createProductClient(async () => Response.json({ data: [] }));
@@ -475,6 +496,7 @@ function makeWeeklyDealsContext(
     weeklyDealsCache,
     loadWeeklyDeals: createWeeklyDealsLoader({
       fetchDeals: mockGetQfcWeeklyDeals,
+      readPrices: mockReadOfferPrices,
       preferredLocation: preferredLocationStore,
       productClient,
       weeklyDealsCache,
@@ -514,6 +536,50 @@ async function dealsPage(offset: number) {
   );
 }
 
+/** Ten offers in one ad: the first `readCount` have a price, and reading `failed` did not work. */
+function setupUnreadAd({ readCount = 2, stale = false, failed = -1 } = {}) {
+  const { locationId } = DEFAULT_PREFERRED_LOCATION;
+  const { kv, store } = makeKV();
+  const cacheKey = buildWeeklyDealsCacheKey({ locationId });
+
+  const priceOf = (index: number) => {
+    if (index === failed) {
+      return "See print ad";
+    }
+
+    return index < readCount ? `$${index}` : undefined;
+  };
+
+  const data = makeMinimalDealsResponse({
+    deals: Array.from({ length: 10 }, (_, index) => ({
+      id: `${index}`,
+      title: index < 8 ? `Offer ${index}` : `Shampoo ${index}`,
+      source: "print" as const,
+      offerGroupId: `group-${index}`,
+      price: priceOf(index),
+      readAt: index < readCount && index !== failed ? 1 : undefined,
+    })),
+  });
+
+  const entry = stale ? makeStaleCacheEntry(data) : makeFreshCacheEntry(data);
+  store.set(cacheKey, JSON.stringify(entry));
+  const background: Promise<unknown>[] = [];
+  registerWeeklyDealsForTest(
+    makeWeeklyDealsContext(kv, DEFAULT_PREFERRED_LOCATION, (task) => background.push(task)),
+  );
+
+  return {
+    entry,
+    cached: () => parseCacheEntry(store.get(cacheKey) ?? null),
+    settled: () => Promise.all(background),
+    call: async (args: DealsArgs) =>
+      parseToolPayload(
+        appPayloadSchemas.get_weekly_deals,
+        await getWeeklyDealsHandler()({ storeId: locationId, offset: 0, ...args }),
+      ),
+  };
+}
+
 describe("get_weekly_deals handler", () => {
   beforeEach(() => {
     capturedWeeklyDealsTools.length = 0;
@@ -529,12 +595,10 @@ describe("get_weekly_deals handler", () => {
 
   const TEST_STORE_ID = DEFAULT_PREFERRED_LOCATION.locationId;
   // Explicit storeId bypasses preferred-store resolution for tests that don't care about it.
-  const DEFAULT_ARGS = { storeId: TEST_STORE_ID, limit: 40, pageLimit: 3 };
+  const DEFAULT_ARGS = { storeId: TEST_STORE_ID, limit: 40 };
 
   const CACHE_KEY_PARAMS = {
     locationId: TEST_STORE_ID,
-    limit: 40,
-    pageLimit: 3,
   };
 
   it("returns cached deals without calling the API when a fresh KV cache entry exists", async () => {
@@ -743,6 +807,103 @@ describe("get_weekly_deals handler", () => {
     expect((await dealsPage(3)).nextOffset).toBeUndefined();
   });
 
+  describe("with prices of the ad still to be read", () => {
+    it("pages through the whole ad with a price on every deal and none skipped", async () => {
+      const { call } = setupUnreadAd();
+      const seen: ShownDeal[] = [];
+      let offset: number | undefined = 0;
+
+      while (offset !== undefined && seen.length < 20) {
+        // Each page starts where the previous one ended.
+        // eslint-disable-next-line no-await-in-loop
+        const page: Awaited<ReturnType<typeof call>> = await call({ offset, limit: 7 });
+        seen.push(...page.deals);
+        offset = page.nextOffset;
+      }
+
+      expect(new Set(seen.map((deal) => deal.title)).size).toBe(10);
+      expect(seen).toHaveLength(10);
+      expect(seen.every((deal) => deal.price)).toBe(true);
+    });
+
+    it("prices the requested department first and lists only it", async () => {
+      const { call } = setupUnreadAd();
+      const page = await call({ category: "Household & Personal Care", limit: 5 });
+
+      expect(page.deals.map((deal) => deal.price)).toEqual(["$8", "$9"]);
+      expect(page.total).toBe(2);
+      expect(page.nextOffset).toBeUndefined();
+    });
+
+    it("does not make an entry look newer by reading more of its prices", async () => {
+      const { call, cached, entry } = setupUnreadAd({ stale: true });
+      await call({ limit: 5 });
+
+      expect(cached()?.data.deals.filter((deal) => deal.readAt)).toHaveLength(6);
+      expect(cached()?.freshUntil).toBe(entry.freshUntil);
+    });
+
+    it("does not wait again for prices that all failed", async () => {
+      const { call, settled } = setupUnreadAd({ stale: true });
+
+      mockReadOfferPrices.mockImplementation(async ({ data, offers }) => ({
+        deals: data.deals.map((deal) =>
+          offers.some(({ id }) => id === deal.id) ? { ...deal, price: "See print ad" } : deal,
+        ),
+        tally: { failed: offers.length, total: offers.length },
+      }));
+      mockGetQfcWeeklyDeals.mockRejectedValue(new Error("the ad host is down"));
+
+      expect((await call({ limit: 5 })).deals).toHaveLength(5);
+      expect((await call({ limit: 5 })).deals).toHaveLength(5);
+      await settled();
+      expect(mockReadOfferPrices).toHaveBeenCalledOnce();
+      expect(mockGetQfcWeeklyDeals).toHaveBeenCalledOnce();
+    });
+
+    it("tells a page of the ad from a page of product search results", async () => {
+      const printCircular = makeCircular(new Date(Date.now() + 86_400_000).toISOString());
+      registerWeeklyDealsForTest(makeWeeklyDealsContext());
+
+      mockGetQfcWeeklyDeals.mockResolvedValue(makeMinimalDealsResponse({ printCircular }));
+      expect((await dealsPage(0)).adId).toBe(printCircular.eventId);
+
+      mockGetQfcWeeklyDeals.mockResolvedValue(
+        makeMinimalDealsResponse({ printCircular, sourceMode: "search_api" }),
+      );
+      expect((await dealsPage(0)).adId).toBeUndefined();
+    });
+
+    it("still refreshes a stale ad when one price on the page keeps failing", async () => {
+      const { call, settled, entry } = setupUnreadAd({ readCount: 10, stale: true, failed: 9 });
+      mockGetQfcWeeklyDeals.mockResolvedValue(entry.data);
+
+      const { deals } = await call({ limit: 5 });
+      await settled();
+
+      expect(deals.map((deal) => deal.price)).toContain("See print ad");
+      expect(mockGetQfcWeeklyDeals).toHaveBeenCalledOnce();
+    });
+
+    it("answers a page it can price at once and reads the rest in the background", async () => {
+      const { call, cached, settled } = setupUnreadAd({ readCount: 7 });
+      const held = Promise.withResolvers<void>();
+      const allRead = cached()?.data.deals.map((deal) => ({ ...deal, readAt: 1 })) ?? [];
+
+      mockReadOfferPrices.mockImplementation(async () => {
+        await held.promise;
+
+        return { deals: allRead, tally: { failed: 0, total: 3 } };
+      });
+
+      expect((await call({ category: "Other", limit: 5 })).deals).toHaveLength(5);
+      held.resolve();
+      await settled();
+
+      expect(cached()?.data.deals.every((deal) => deal.readAt)).toBe(true);
+    });
+  });
+
   it("returns a partial live refresh without caching it when there is no stale entry", async () => {
     mockGetQfcWeeklyDeals.mockResolvedValue(makeMinimalDealsResponse({ meta: { degraded: true } }));
     const { kv, store } = makeKV();
@@ -843,8 +1004,6 @@ describe("get_weekly_deals handler", () => {
 
     await getWeeklyDealsHandler()({
       storeId: "12345678",
-      limit: 40,
-      pageLimit: 3,
     });
 
     expect(mockGetQfcWeeklyDeals).toHaveBeenCalledWith(

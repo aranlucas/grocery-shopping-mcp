@@ -173,6 +173,10 @@ const normalizedDealSchema = Schema.Struct({
   imageUrl: Schema.optional(Schema.String),
   source: Schema.Literals(["search_api", "print"]),
   rawType: Schema.optional(Schema.String),
+  /** Identifies the ad offer that holds this deal's price. */
+  offerGroupId: Schema.optional(Schema.String),
+  /** When the price was read from the ad. Missing while it has not been. */
+  readAt: Schema.optional(Schema.Finite),
 });
 
 export const normalizedWeeklyDealsMetaSchema = Schema.Struct({
@@ -231,7 +235,7 @@ export const cacheWeeklyDealsResultSchema = Schema.Struct({
 });
 
 export const weeklyDealCacheEntrySchema = Schema.Struct({
-  version: Schema.Literal(2),
+  version: Schema.Literal(3),
   createdAt: Schema.Finite,
   freshUntil: Schema.Finite,
   staleUntil: Schema.Finite,

@@ -1,6 +1,8 @@
 import type { App } from "@modelcontextprotocol/ext-apps/react";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
+import type { WeeklyDealsContent } from "../../src/app-results.js";
+
 export type {
   AddShoppingListToCartContent,
   AppData,
@@ -59,6 +61,10 @@ export type ToolCall =
   | { name: "update_inventory"; arguments: UpdateInventoryArgs }
   | { name: "set_preferred_store"; arguments: { storeId: string } }
   | { name: "search_stores"; arguments: { storeId: string } }
+  | {
+      name: "get_weekly_deals";
+      arguments: Pick<WeeklyDealsContent, "storeId" | "category"> & { offset?: number };
+    }
   | {
       name: "search_products";
       arguments: {

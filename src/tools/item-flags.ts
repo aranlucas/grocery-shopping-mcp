@@ -1,8 +1,5 @@
 import { Effect } from "effect";
-import {
-  WEEKLY_DEALS_FETCH,
-  getCachedWeeklyDealsForFlags,
-} from "../services/weekly-deals/service.js";
+import { getCachedWeeklyDealsForFlags } from "../services/weekly-deals/service.js";
 /**
  * Best-effort pantry/deal annotations shared by `shop_for_items` and
  * `create_shopping_list`: a short " | in pantry" / " | related ad: X" suffix
@@ -26,19 +23,16 @@ export function getPantryForFlags(pantry: PantryReader): Effect.Effect<PantryIte
 
 /**
  * Best-effort weekly-deals lookup for line-item flags. Reads the KV cache
- * `get_weekly_deals` populates (with its default `limit`/`pageLimit`)
+ * `get_weekly_deals` populates
  * ONLY — this never fetches the QFC circular inline. Returns an empty list
- * (no flags, no failure) when the cache is cold, past its stale grace
- * window, or corrupted.
+ * (no flags, no failure) when the cache is cold, its ad has ended, or it is
+ * corrupted. A deal whose price has not been read yet is named without one.
  */
 export function getDealsForFlags(
   weeklyDealsCache: WeeklyDealsCache,
   locationId: string | undefined,
 ): Effect.Effect<Deal[]> {
-  return getCachedWeeklyDealsForFlags(weeklyDealsCache, {
-    locationId,
-    ...WEEKLY_DEALS_FETCH,
-  }).pipe(
+  return getCachedWeeklyDealsForFlags(weeklyDealsCache, { locationId }).pipe(
     Effect.map((cached) => cached?.deals ?? []),
     Effect.catchCause(() => Effect.succeed([])),
   );

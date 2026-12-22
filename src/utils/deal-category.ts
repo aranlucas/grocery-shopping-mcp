@@ -3,6 +3,7 @@ type CategoryPattern = { category: KeywordCategory; pattern: RegExp };
 type TitledDeal = { title: string };
 
 type CategoryKeywordsEntry = [KeywordCategory, string[]];
+
 /**
  * Deterministic keyword classifier that groups weekly-deal titles into meal-
  * planning categories. Neither deal source carries reliable category data:
@@ -17,6 +18,7 @@ export const DEAL_CATEGORIES = [
   "Bakery",
   "Frozen",
   "Pantry, Snacks & Beverages",
+  "Household & Personal Care",
   "Other",
 ] as const;
 
@@ -24,7 +26,61 @@ export type DealCategory = (typeof DEAL_CATEGORIES)[number];
 
 type KeywordCategory = Exclude<DealCategory, "Other">;
 
-const CATEGORY_KEYWORDS: Record<KeywordCategory, string[]> = {
+type IngredientCategory = Exclude<KeywordCategory, "Household & Personal Care">;
+
+/**
+ * Checked before CATEGORY_KEYWORDS: names whose ingredient words point to another
+ * category, such as potato chips, chocolate oranges and cleansing water.
+ */
+const SPECIFIC_KEYWORDS: Array<CategoryKeywordsEntry> = [
+  [
+    "Household & Personal Care",
+    [
+      "cleansing",
+      "shampoo",
+      "conditioner",
+      "lotion",
+      "deodorant",
+      "antiperspirant",
+      "toothpaste",
+      "hair color",
+      "soap",
+      "supplement",
+      "vitamins",
+      "pepto bismol",
+      "detergent",
+      "paper towels",
+      "bath tissue",
+      "trash bags",
+      "batteries",
+      "bakeware",
+      "charcoal",
+      "gift bags",
+      "gift wrap",
+      "ornaments",
+      "christmas lights",
+      "hot wheels",
+    ],
+  ],
+  ["Bakery", ["croissant", "croissants"]],
+  ["Frozen", ["ice cream", "pizza", "pot pie", "frozen vegetables", "frozen fruit"]],
+  [
+    "Pantry, Snacks & Beverages",
+    [
+      "chips",
+      "chocolate",
+      "crackers",
+      "cookies",
+      "juice",
+      "broth",
+      "soup",
+      "pancake",
+      "condensed milk",
+    ],
+  ],
+];
+
+const CATEGORY_KEYWORDS: Record<IngredientCategory, string[]> = {
   "Meat & Seafood": [
     "chicken",
     "beef",
@@ -55,6 +111,13 @@ const CATEGORY_KEYWORDS: Record<KeywordCategory, string[]> = {
     "hot dog",
     "hot dogs",
     "pepperoni",
+    "ribeye",
+    "roast",
+    "roasts",
+    "ground chuck",
+    "lobster",
+    "meatballs",
+    "smokies",
   ],
   Produce: [
     "apple",
@@ -71,6 +134,13 @@ const CATEGORY_KEYWORDS: Record<KeywordCategory, string[]> = {
     "strawberries",
     "blueberry",
     "blueberries",
+    "raspberry",
+    "raspberries",
+    "blackberry",
+    "blackberries",
+    "mandarins",
+    "pomegranate",
+    "pomegranates",
     "melon",
     "watermelon",
     "cherry",
@@ -128,6 +198,7 @@ const CATEGORY_KEYWORDS: Record<KeywordCategory, string[]> = {
     "cottage cheese",
     "sour cream",
     "half and half",
+    "eggnog",
   ],
   Bakery: [
     "bread",
@@ -147,6 +218,10 @@ const CATEGORY_KEYWORDS: Record<KeywordCategory, string[]> = {
     "pastry",
     "bakery",
     "pie crust",
+    "pie",
+    "cupcakes",
+    "cheesecake",
+    "biscuits",
   ],
   Frozen: [
     "frozen",
@@ -216,6 +291,29 @@ const CATEGORY_KEYWORDS: Record<KeywordCategory, string[]> = {
     "knorr",
     "chef boyardee",
     "ranch style",
+    "sugar",
+    "syrup",
+    "morsels",
+    "stuffing",
+    "ruffles",
+    "twizzlers",
+    "reese's",
+    "mixers",
+    "cider",
+    "cabernet",
+    "merlot",
+    "chardonnay",
+    "prosecco",
+    "whiskey",
+    "whisky",
+    "bourbon",
+    "vodka",
+    "tequila",
+    "brandy",
+    "heineken",
+    "michelob",
+    "white claw",
+    "elysian",
   ],
 };
 
@@ -223,14 +321,14 @@ function escapeRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
-const CATEGORY_PATTERNS: Array<CategoryPattern> =
-  // SAFETY: CATEGORY_KEYWORDS is a module-owned literal with exactly the finite KeywordCategory keys and string-array values.
-  (Object.entries(CATEGORY_KEYWORDS) as Array<CategoryKeywordsEntry>).map(
-    ([category, keywords]) => ({
-      category,
-      pattern: new RegExp(`\\b(?:${keywords.map(escapeRegExp).join("|")})\\b`),
-    }),
-  );
+const CATEGORY_PATTERNS: Array<CategoryPattern> = [
+  ...SPECIFIC_KEYWORDS,
+  // SAFETY: CATEGORY_KEYWORDS is a module-owned literal with exactly the finite IngredientCategory keys and string-array values.
+  ...(Object.entries(CATEGORY_KEYWORDS) as Array<CategoryKeywordsEntry>),
+].map(([category, keywords]) => ({
+  category,
+  pattern: new RegExp(`\\b(?:${keywords.map(escapeRegExp).join("|")})\\b`),
+}));
 
 function normalizeTitle(title: string): string {
   return title

@@ -126,15 +126,13 @@ describe("storage-backed tools", () => {
 
       const cacheKey = buildWeeklyDealsCacheKey({
         locationId: undefined,
-        limit: 40,
-        pageLimit: 3,
       });
 
       const now = Date.now();
       store.set(
         cacheKey,
         JSON.stringify({
-          version: 2,
+          version: 3,
           createdAt: now,
           freshUntil: now + 60_000,
           staleUntil: now + 120_000,
@@ -174,8 +172,6 @@ describe("storage-backed tools", () => {
 
       const cacheKey = buildWeeklyDealsCacheKey({
         locationId: undefined,
-        limit: 40,
-        pageLimit: 3,
       });
 
       store.set(cacheKey, "{not-valid-json");
@@ -214,7 +210,7 @@ describe("storage-backed tools", () => {
             checked: false,
           })),
           createdAt: "2026-07-18T00:00:00.000Z",
-          version: 2,
+          version: 3,
         };
 
         return savedList;

@@ -6,7 +6,7 @@ import type { PreferredLocationStore } from "../../utils/shopping-store.js";
 import type { WeeklyDealsLoader, WeeklyDealsServiceDependencies } from "./service.js";
 import type { WeeklyDealsCache } from "./cache.js";
 
-import { getQfcWeeklyDeals } from "../qfc-weekly-deals.js";
+import { getQfcWeeklyDeals, readOfferPrices } from "../qfc-weekly-deals.js";
 import { loadWeeklyDeals } from "./service.js";
 import { abortWith } from "../../utils/fetch.js";
 import { resolveLocation } from "../../utils/resolve-location.js";
@@ -16,6 +16,7 @@ export type WeeklyDealsLoaderDependencies = {
   productClient: KrogerClients["productClient"];
   weeklyDealsCache: WeeklyDealsCache;
   fetchDeals?: typeof getQfcWeeklyDeals;
+  readPrices?: typeof readOfferPrices;
   waitUntil?: WaitUntil;
 };
 
@@ -29,11 +30,11 @@ export function createWeeklyDealsLoader(
       ),
     weeklyDealsCache: dependencies.weeklyDealsCache,
     waitUntil: dependencies.waitUntil,
-    fetchLive: async ({ locationId, limit, pageLimit, adOnly, signal }) => {
+    fetchLive: async ({ locationId, prioritize, known, adOnly, signal }) => {
       const options: Parameters<typeof getQfcWeeklyDeals>[0] = {
         locationId,
-        limit,
-        pageLimit,
+        prioritize,
+        known,
       };
 
       if (!adOnly) {
@@ -46,6 +47,7 @@ export function createWeeklyDealsLoader(
 
       return (dependencies.fetchDeals ?? getQfcWeeklyDeals)(options);
     },
+    readPrices: dependencies.readPrices ?? readOfferPrices,
   };
 
   return (params) => loadWeeklyDeals(serviceDependencies, params);

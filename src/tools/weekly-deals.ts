@@ -4,19 +4,19 @@ import type { McpRegistration } from "../utils/effect-mcp.js";
 import { Schema, Effect } from "effect";
 
 import type { QfcDealsApiResponse } from "../services/weekly-deals/schema.js";
-import { WEEKLY_DEALS_FETCH, type WeeklyDealsLoader } from "../services/weekly-deals/service.js";
+import type { DealsPage } from "../services/weekly-deals/paging.js";
+import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
 
 import { appResult } from "../app-results.js";
 import {
   formatWeeklyDealAppWarnings,
   formatWeeklyDealWarnings,
 } from "../services/weekly-deals/format.js";
-import { sortDealsByCategory } from "../utils/deal-category.js";
+import { selectDeals } from "../services/weekly-deals/paging.js";
+import { DEAL_CATEGORIES } from "../utils/deal-category.js";
 import { formatWeeklyDealsMarkdown } from "../utils/format-response.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
-
-type WeeklyDealsPage = { limit: number; offset: number };
 
 export type WeeklyDealsToolDependencies = {
   loadWeeklyDeals: WeeklyDealsLoader;
@@ -32,7 +32,7 @@ export function registerWeeklyDealsTools(
     {
       title: "Get Weekly Deals",
       description:
-        "Fetches this week's QFC/Kroger sale items and promotions. Returns deal titles, prices, and savings. Use this when the user wants to know what's on sale or wants to plan meals around current discounts.",
+        "Fetches this week's QFC/Kroger ad: deal titles, prices, and savings, food first. Use this when the user wants to know what's on sale or wants to plan meals around current discounts. Pass category for one department; pass nextOffset as offset to read on through the whole ad.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: true,
@@ -46,6 +46,9 @@ export function registerWeeklyDealsTools(
             description:
               "8-character storeId from search_stores. Uses your preferred store if omitted.",
           }),
+        ),
+        category: Schema.optional(Schema.Literals(DEAL_CATEGORIES)).pipe(
+          Schema.annotateEncoded({ description: "Only deals in this department" }),
         ),
         limit: CoercedNumber.check(Schema.isInt())
           .check(Schema.isGreaterThanOrEqualTo(1))
@@ -62,47 +65,37 @@ export function registerWeeklyDealsTools(
           ),
       }),
     },
-    ({ storeId, limit, offset }, requestContext) =>
+    ({ storeId, category, limit, offset }, requestContext) =>
       Effect.gen(function* () {
-        // Always load the shared cache entry (item flags and meal planning read
-        // it too); `limit` only trims what is shown.
+        const page = { limit, offset, category };
+
         const { data, cacheState } = yield* loadWeeklyDeals({
           storeId,
-          ...WEEKLY_DEALS_FETCH,
+          page,
           signal: requestContext.signal,
         });
 
-        return formatWeeklyDealsToolResponse(data, cacheState, {
-          limit,
-          offset,
-        });
+        return formatWeeklyDealsToolResponse(data, cacheState, page);
       }),
   );
 }
 
-function formatDealsPage(offset: number, shown: number, total: number) {
-  if (shown === total) {
-    return "";
+function formatDealsPage(shown: number, total: number, nextOffset?: number) {
+  if (nextOffset !== undefined) {
+    return `\nShowing ${shown} of ${total} deals. More: nextOffset=${nextOffset}`;
   }
 
-  const end = offset + shown;
-
-  if (shown === 0) {
-    return `\nNo deals at offset ${offset}; there are ${total}.`;
+  if (shown === 0 && total > 0) {
+    return `\nNo more deals; there are ${total}.`;
   }
 
-  return end < total
-    ? `\nDeals ${offset + 1}-${end} of ${total}. More: nextOffset=${end}`
-    : `\nDeals ${offset + 1}-${end} of ${total} (last page).`;
+  return shown === total ? "" : `\nShowing the last ${shown} of ${total} deals.`;
 }
 
 export function formatWeeklyDealsToolResponse(
   result: QfcDealsApiResponse,
   cacheState: "miss" | "fresh" | "stale",
-  page: WeeklyDealsPage = {
-    limit: WEEKLY_DEALS_FETCH.limit,
-    offset: 0,
-  },
+  page: DealsPage = { limit: 50, offset: 0 },
 ) {
   const validFrom =
     result.printCircular?.eventStartDate ??
@@ -114,21 +107,17 @@ export function formatWeeklyDealsToolResponse(
     result.shoppableCircular?.eventEndDate ??
     result.deals.find((d) => d.validTill)?.validTill;
 
-  // Sort before paging, so the first page holds the food rather than the front-page drinks.
-  const deals = sortDealsByCategory(result.deals)
-    .slice(page.offset, page.offset + page.limit)
-    .map((deal) => ({
-      title: deal.title,
-      details: deal.details,
-      price: deal.price,
-      savings: deal.savings,
-      validFrom: deal.validFrom,
-      validTill: deal.validTill,
-      category: deal.category,
-    }));
+  const selected = selectDeals(result, page);
 
-  const total = result.deals.length;
-  const end = page.offset + deals.length;
+  const deals = selected.deals.map((deal) => ({
+    title: deal.title,
+    details: deal.details,
+    price: deal.price,
+    savings: deal.savings,
+    validFrom: deal.validFrom,
+    validTill: deal.validTill,
+    category: deal.category,
+  }));
 
   return {
     content: [
@@ -140,18 +129,20 @@ export function formatWeeklyDealsToolResponse(
             validFrom,
             validTill,
             formatWeeklyDealWarnings(result.warnings),
-          ) + formatDealsPage(page.offset, deals.length, total),
+          ) + formatDealsPage(deals.length, selected.total, selected.nextOffset),
       },
     ],
     ...appResult("get_weekly_deals", {
       deals,
-      total,
-      nextOffset: deals.length > 0 && end < total ? end : undefined,
+      total: selected.total,
+      category: page.category,
+      nextOffset: selected.nextOffset,
       validFrom,
       validTill,
       cache: { state: cacheState },
       warnings: formatWeeklyDealAppWarnings(result.warnings),
       storeId: result.locationId,
+      adId: result.sourceMode === "print_fallback" ? result.printCircular?.eventId : undefined,
     }),
   };
 }

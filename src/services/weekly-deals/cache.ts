@@ -8,14 +8,10 @@ import type { QfcDealsApiResponse, WeeklyDealWarning, WeeklyDealsCacheEntry } fr
 import { storageError } from "../../errors.js";
 import { weeklyDealCacheEntrySchema } from "./schema.js";
 
-export type WeeklyDealsCacheParams = {
-  locationId?: string;
-  limit: number;
-  pageLimit: number;
-};
+export type WeeklyDealsCacheParams = { locationId?: string };
 
-/** Version 1 entries may hold ad prices overwritten by unrelated products. */
-export const WEEKLY_DEALS_CACHE_VERSION = 2;
+/** Version 1 may hold prices of unrelated products; version 2 holds only the ad's first pages. */
+export const WEEKLY_DEALS_CACHE_VERSION = 3;
 
 /** After this, an ad that is still running is served while it refreshes. */
 export const AD_FRESH_MS = 6 * 60 * 60 * 1000;
@@ -23,7 +19,7 @@ export const AD_FRESH_MS = 6 * 60 * 60 * 1000;
 /** Search-derived deals stand in for an unreadable ad, so they are kept briefly. */
 export const SEARCH_DEALS_TTL_MS = 60 * 60 * 1000;
 
-/** Minimum gap between background refreshes, so a failing source is not hit on every call. */
+/** Minimum gap between background ad reads, so a failing source is not hit on every call. */
 const REFRESH_CLAIM_SECONDS = 10 * 60;
 
 export type CacheReadResult =
@@ -40,9 +36,14 @@ export type CacheReadResult =
  */
 export interface WeeklyDealsCache {
   read(key: string): Effect.Effect<CacheReadResult, AppError>;
-  write(key: string, data: QfcDealsApiResponse): Effect.Effect<void, AppError>;
+  /** `previous` keeps an entry's age when only more of its prices were read. */
+  write(
+    key: string,
+    data: QfcDealsApiResponse,
+    previous?: WeeklyDealsCacheEntry,
+  ): Effect.Effect<void, AppError>;
   /**
-   * True when this caller should refresh the entry. Advisory: KV is eventually
+   * True when this caller should read the ad in the background. Advisory: KV is eventually
    * consistent, so two callers may both be told to refresh.
    */
   claimRefresh(key: string): Effect.Effect<boolean, AppError>;
@@ -51,14 +52,7 @@ export interface WeeklyDealsCache {
 export function buildWeeklyDealsCacheKey(params: WeeklyDealsCacheParams): string {
   const locationId = params.locationId?.length ? params.locationId : "default";
 
-  return [
-    "qfc",
-    "weekly-deals",
-    `v${WEEKLY_DEALS_CACHE_VERSION}`,
-    `loc:${locationId}`,
-    `limit:${params.limit}`,
-    `pages:${params.pageLimit}`,
-  ].join("|");
+  return ["qfc", "weekly-deals", `v${WEEKLY_DEALS_CACHE_VERSION}`, `loc:${locationId}`].join("|");
 }
 
 export function parseWeeklyDealsCacheEntry(raw: string | null): WeeklyDealsCacheEntry | null {
@@ -107,17 +101,20 @@ export function writeWeeklyDealsCache(
   kv: KvLike,
   key: string,
   data: QfcDealsApiResponse,
+  previous?: WeeklyDealsCacheEntry,
 ): Effect.Effect<void, AppError> {
   const now = Date.now();
   const adEnd = data.sourceMode === "print_fallback" ? data.printCircular?.eventEndDate : undefined;
 
   // An entry never outlives its ad: ended prices are not deals.
-  const staleUntil = adEnd ? Date.parse(adEnd) : now + SEARCH_DEALS_TTL_MS;
-  const freshUntil = Math.min(now + AD_FRESH_MS, staleUntil);
+  const staleUntil =
+    previous?.staleUntil ?? (adEnd ? Date.parse(adEnd) : now + SEARCH_DEALS_TTL_MS);
+
+  const freshUntil = previous?.freshUntil ?? Math.min(now + AD_FRESH_MS, staleUntil);
 
   const entry: WeeklyDealsCacheEntry = {
     version: WEEKLY_DEALS_CACHE_VERSION,
-    createdAt: now,
+    createdAt: previous?.createdAt ?? now,
     freshUntil,
     staleUntil,
     data,
@@ -164,7 +161,7 @@ export function createWeeklyDealsCache(kv: KvLike | null): WeeklyDealsCache {
 
   return {
     read: (key) => readWeeklyDealsCache(kv, key),
-    write: (key, data) => writeWeeklyDealsCache(kv, key, data),
+    write: (key, data, previous) => writeWeeklyDealsCache(kv, key, data, previous),
     claimRefresh: (key) => claimWeeklyDealsRefresh(kv, key),
   };
 }

@@ -19,7 +19,7 @@ export function formatWeeklyDealWarning(warning: WeeklyDealWarning): string {
     case "print_ad_failed":
       return `Print-ad parsing failed; falling back to search API. (${detailText(warning, "error")})`;
     case "print_ad_partial":
-      return `Print-ad data is partial; ${String(detail(warning, "failedPages") ?? "?")} of ${String(detail(warning, "totalPages") ?? "?")} page(s) could not be read.`;
+      return `Print-ad data is partial; ${String(detail(warning, "failedPages") ?? "?")} of ${String(detail(warning, "totalPages") ?? "?")} page(s) were not read.`;
     case "print_ad_offers_partial":
       return `Print-ad offer details are partial; ${String(detail(warning, "failedOffers") ?? "?")} of ${String(detail(warning, "totalOffers") ?? "?")} offer(s) could not be read.`;
     case "search_partial":

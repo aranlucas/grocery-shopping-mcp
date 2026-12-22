@@ -13,6 +13,7 @@ describe("DEAL_CATEGORIES", () => {
       "Bakery",
       "Frozen",
       "Pantry, Snacks & Beverages",
+      "Household & Personal Care",
       "Other",
     ]);
   });
@@ -79,6 +80,15 @@ describe("classifyDealCategory", () => {
     ["Frito-Lay Multipack", "Pantry, Snacks & Beverages"],
     ["Green Mountain or McCafé K-Cups", "Pantry, Snacks & Beverages"],
     ["7UP", "Pantry, Snacks & Beverages"],
+    // QFC holiday ad: an ingredient word in the name points to the wrong department.
+    ["Tim's Cascade Style Potato Chips", "Pantry, Snacks & Beverages"],
+    ["Terry's Chocolate Orange", "Pantry, Snacks & Beverages"],
+    ["Swanson Chicken Broth", "Pantry, Snacks & Beverages"],
+    ["Birds Eye C&W Frozen Vegetables", "Frozen"],
+    ["Schwartz Brothers Butter Croissants", "Bakery"],
+    ["Garnier Micellar Cleansing Water", "Household & Personal Care"],
+    ["L'Oreal Elvive Shampoo or Conditioner", "Household & Personal Care"],
+    ["Bounty Paper Towels", "Household & Personal Care"],
   ];
 
   it.each(cases)("classifies %j as %j", (title, expected) => {

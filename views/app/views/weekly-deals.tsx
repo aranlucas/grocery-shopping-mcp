@@ -26,12 +26,23 @@ type DealCardProps = {
   onPlanMeal: (title: string) => Promise<void>;
 };
 
+/** `source` ties the pages to the result they continue, so a late page cannot join another store's. */
+type LoadedPages = {
+  source: WeeklyDealsContent;
+  deals: DealData[];
+  nextOffset?: number;
+  warnings: string[];
+  moreState: "idle" | "loading" | "error";
+};
+
 type WeeklyDealsViewProps = {
   data: WeeklyDealsContent;
   app: ShoppingAppClient | null;
   canCallTools: boolean;
   hostContext?: McpUiHostContext;
 };
+
+type WeeklyDealsHeaderProps = Omit<WeeklyDealsViewProps, "canCallTools"> & { shown: number };
 
 const SEARCH_ICON = (
   <svg aria-hidden="true" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -148,12 +159,16 @@ function DealCard({ deal, canCallTools, canMessage, onSearch, onPlanMeal }: Deal
   );
 }
 
-function WeeklyDealsHeader({ data, app, hostContext }: Omit<WeeklyDealsViewProps, "canCallTools">) {
-  const { deals, validFrom, validTill } = data;
+function WeeklyDealsHeader({ data, shown, app, hostContext }: WeeklyDealsHeaderProps) {
+  const { validFrom, validTill, total = shown } = data;
 
   const headerBadge = useMemo(
-    () => <Badge variant="secondary">{deals.length} deals</Badge>,
-    [deals.length],
+    () => (
+      <Badge variant="secondary">
+        {shown < total ? `${shown} of ${total} deals` : `${shown} deals`}
+      </Badge>
+    ),
+    [shown, total],
   );
 
   const headerTrailing = useMemo(
@@ -172,7 +187,19 @@ function WeeklyDealsHeader({ data, app, hostContext }: Omit<WeeklyDealsViewProps
 }
 
 export function WeeklyDealsView({ data, app, canCallTools, hostContext }: WeeklyDealsViewProps) {
-  const { deals, validFrom, validTill } = data;
+  const { validFrom, validTill } = data;
+
+  const [{ deals, nextOffset, warnings, moreState }, setPages] = useResettableState(
+    data,
+    (source): LoadedPages => ({
+      source,
+      deals: source.deals,
+      nextOffset: source.nextOffset,
+      warnings: source.warnings ?? [],
+      moreState: "idle",
+    }),
+  );
+
   const [category, setCategory] = useResettableState(data, () => "");
 
   const [searchResult, setSearchResult] = useResettableState(
@@ -250,6 +277,40 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
     [app, data.storeId, setSearchResult],
   );
 
+  const handleShowMore = useCallback(async () => {
+    const update = (next: (pages: LoadedPages) => Partial<LoadedPages>) =>
+      setPages((pages) => (pages.source === data ? { ...pages, ...next(pages) } : pages));
+
+    update(() => ({ moreState: "loading" }));
+
+    try {
+      const result = await callTool(app, {
+        name: "get_weekly_deals",
+        arguments: { storeId: data.storeId, category: data.category, offset: nextOffset },
+      });
+
+      const parsed = result.isError ? null : parseToolResult(result);
+
+      if (
+        parsed?.view !== "get_weekly_deals" ||
+        parsed.storeId !== data.storeId ||
+        parsed.adId !== data.adId ||
+        parsed.nextOffset === nextOffset
+      ) {
+        throw new Error("The next page of this ad was not returned.");
+      }
+
+      update((pages) => ({
+        deals: [...pages.deals, ...parsed.deals],
+        nextOffset: parsed.nextOffset,
+        warnings: [...new Set([...pages.warnings, ...(parsed.warnings ?? [])])],
+        moreState: "idle",
+      }));
+    } catch {
+      update(() => ({ moreState: "error" }));
+    }
+  }, [app, data, nextOffset, setPages]);
+
   const handlePlanMeal = useCallback(
     async (title: string) => {
       await sendUserMessage(app, `Plan a quick meal that uses "${title}" from this week's deals.`);
@@ -263,8 +324,6 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
   );
 
   const handleBack = useCallback(() => setSearchResult(null), [setSearchResult]);
-
-  const warnings = data.warnings ?? [];
 
   if (searchResult) {
     return (
@@ -291,7 +350,7 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-5 sm:px-6">
-      <WeeklyDealsHeader data={data} app={app} hostContext={hostContext} />
+      <WeeklyDealsHeader data={data} shown={deals.length} app={app} hostContext={hostContext} />
       {warnings.length > 0 && (
         <div
           role="note"
@@ -303,7 +362,7 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
           ))}
         </div>
       )}
-      {deals.length === 0 ? (
+      {deals.length === 0 && nextOffset === undefined ? (
         <EmptyState
           icon={EMPTY_DEALS_ICON}
           message="No deals found"
@@ -340,7 +399,8 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {group.deals.map((deal) => (
                   <DealCard
-                    key={deal.title}
+                    // An ad can list one title twice, with different prices.
+                    key={[deal.title, deal.price, deal.details].join("|")}
                     deal={deal}
                     canCallTools={canCallTools}
                     canMessage={!!app}
@@ -351,6 +411,18 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
               </div>
             </section>
           ))}
+          {nextOffset !== undefined && (
+            <ActionButton
+              state={moreState}
+              onClick={handleShowMore}
+              disabled={!canCallTools}
+              idleLabel="Show more deals"
+              loadingLabel="Loading…"
+              doneLabel="Show more deals"
+              failLabel="Could not load more. Retry"
+              variant="secondary"
+            />
+          )}
         </>
       )}
     </div>

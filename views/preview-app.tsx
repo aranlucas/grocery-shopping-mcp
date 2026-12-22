@@ -70,6 +70,8 @@ const DEALS: WeeklyDealsContent = {
   validFrom: "Sep 9",
   validTill: "Sep 15",
   cache: { state: "fresh" },
+  total: 7,
+  nextOffset: 6,
   deals: [
     {
       title: "Fresh Strawberries",
@@ -109,6 +111,21 @@ const DEALS: WeeklyDealsContent = {
       category: "Dairy & Eggs",
       price: "10 for $10",
       details: "5.3 oz. Select varieties. Must buy 10 to receive this price.",
+    },
+  ],
+};
+
+/** The page "Show more deals" loads. */
+const MORE_DEALS: WeeklyDealsContent = {
+  view: "get_weekly_deals",
+  validTill: DEALS.validTill,
+  total: DEALS.total,
+  deals: [
+    {
+      title: "Paper Towels",
+      category: "Household & Personal Care",
+      price: "$9.99",
+      details: "6 double rolls. With card.",
     },
   ],
 };
@@ -289,6 +306,10 @@ export function Preview() {
 
         if (call.name === "search_products") {
           return { content: [], ...appResult("search_products", PRODUCTS) };
+        }
+
+        if (call.name === "get_weekly_deals") {
+          return { content: [], ...appResult("get_weekly_deals", MORE_DEALS) };
         }
 
         if (call.name === "create_shopping_list") {
