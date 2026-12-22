@@ -11,7 +11,7 @@ import {
   formatWeeklyDealAppWarnings,
   formatWeeklyDealWarnings,
 } from "../services/weekly-deals/format.js";
-import { DEAL_CATEGORIES, classifyDealCategory } from "../utils/deal-category.js";
+import { sortDealsByCategory } from "../utils/deal-category.js";
 import { formatWeeklyDealsMarkdown } from "../utils/format-response.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
@@ -114,7 +114,9 @@ export function formatWeeklyDealsToolResponse(
     result.shoppableCircular?.eventEndDate ??
     result.deals.find((d) => d.validTill)?.validTill;
 
-  const deals = result.deals
+  // Sort before paging, so the first page holds the food rather than the front-page drinks.
+  const deals = sortDealsByCategory(result.deals)
+    .slice(page.offset, page.offset + page.limit)
     .map((deal) => ({
       title: deal.title,
       details: deal.details,
@@ -122,10 +124,11 @@ export function formatWeeklyDealsToolResponse(
       savings: deal.savings,
       validFrom: deal.validFrom,
       validTill: deal.validTill,
-      category: classifyDealCategory(deal.title),
-    }))
-    .slice(page.offset, page.offset + page.limit)
-    .toSorted((a, b) => DEAL_CATEGORIES.indexOf(a.category) - DEAL_CATEGORIES.indexOf(b.category));
+      category: deal.category,
+    }));
+
+  const total = result.deals.length;
+  const end = page.offset + deals.length;
 
   return {
     content: [
@@ -137,11 +140,13 @@ export function formatWeeklyDealsToolResponse(
             validFrom,
             validTill,
             formatWeeklyDealWarnings(result.warnings),
-          ) + formatDealsPage(page.offset, deals.length, result.deals.length),
+          ) + formatDealsPage(page.offset, deals.length, total),
       },
     ],
     ...appResult("get_weekly_deals", {
       deals,
+      total,
+      nextOffset: deals.length > 0 && end < total ? end : undefined,
       validFrom,
       validTill,
       cache: { state: cacheState },

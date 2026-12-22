@@ -505,218 +505,80 @@ describe("getQfcWeeklyDeals", () => {
     });
   });
 
-  describe("search API augmentation of print deals", () => {
-    it("uses the regular price when Kroger reports promo zero", async () => {
-      setupPrintAdFetch();
+  it("keeps the ad's own price when product search offers a similar product", async () => {
+    // The live ad priced berries at 2/$4.00 while a loose title search returned $7.99.
+    setupPrintAdWithOffers(1, async () => mockOkResponse({ pricingText: "2/$4.00 with card" }));
 
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts: vi
-          .fn<ProductSearchFn>()
-          .mockResolvedValue([makeProduct({ regular: 4, promo: 0 })]),
-      });
+    const searchProducts = vi
+      .fn<ProductSearchFn>()
+      .mockResolvedValue([makeProduct({ description: "Deal 1", regular: 7.99 })]);
 
-      expect(result.deals[0].price).toBe("$4.00");
-      expect(result.deals[0].savings).toBeUndefined();
-    });
-    it("augments a deal with promo price and savings when product has promo", async () => {
-      setupPrintAdFetch();
+    const result = await getQfcWeeklyDeals({ locationId: "70500847", searchProducts });
 
-      const searchProducts: ProductSearchFn = vi
-        .fn<ProductSearchFn>()
-        .mockImplementation(async (term: string) => {
-          if (term === "Fresh Strawberries") {
-            return [
-              makeProduct({
-                description: "Fresh Strawberries",
-                regular: 3.99,
-                promo: 1.99,
-              }),
-            ];
-          }
+    expect(result.deals[0]).toMatchObject({ price: "2/$4.00 with card" });
+    expect(result.deals[0].savings).toBeUndefined();
+    expect(searchProducts).not.toHaveBeenCalled();
+  });
 
-          return [];
-        });
+  it.each([
+    ["lists no pages", {}, { contents: [] }],
+    [
+      "has only unreadable offers",
+      MOCK_LISTING_RESPONSE,
+      { contents: [{ contentType: "Offer", mapConfig: "{" }] },
+    ],
+  ])("fails instead of returning an empty ad when it %s", async (_, listing, page) => {
+    fetchMock.mockImplementation(async (input: string | Request | URL) => {
+      const url = urlOf(input);
 
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      const strawberry = result.deals.find((d) => d.title === "Fresh Strawberries");
-
-      expect(strawberry?.price).toBe("$1.99");
-      expect(strawberry?.savings).toContain("Save");
-      expect(strawberry?.savings).toContain("$2.00");
-      expect(strawberry?.savings).toContain("$3.99");
-    });
-
-    it("augments a deal with regular price when product has no promo", async () => {
-      setupPrintAdFetch();
-
-      const searchProducts: ProductSearchFn = vi
-        .fn<ProductSearchFn>()
-        .mockImplementation(async (term: string) => {
-          if (term === "Boneless Chicken Breast") {
-            return [
-              makeProduct({
-                description: "Boneless Chicken Breast",
-                regular: 5.99,
-              }),
-            ];
-          }
-
-          return [];
-        });
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      const chicken = result.deals.find((d) => d.title === "Boneless Chicken Breast");
-
-      expect(chicken?.price).toBe("$5.99");
-      expect(chicken?.savings).toBeUndefined();
-    });
-
-    it("leaves price as 'See print ad' when no product match found", async () => {
-      setupPrintAdFetch();
-
-      const searchProducts: ProductSearchFn = vi.fn<ProductSearchFn>().mockResolvedValue([]);
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      for (const deal of result.deals) {
-        expect(deal.price).toBe("See print ad");
+      if (url.includes("digitalads/v1/circulars")) {
+        return mockOkResponse(MOCK_CIRCULARS_RESPONSE);
       }
+
+      return mockOkResponse(url.includes("/pages/") ? page : listing);
     });
 
-    it("counts augmentedCount correctly in meta", async () => {
-      setupPrintAdFetch();
+    await expect(getQfcWeeklyDeals({ locationId: "70500847" })).rejects.toThrow(
+      /Failed to fetch deals/,
+    );
+  });
 
-      const searchProducts: ProductSearchFn = vi
-        .fn<ProductSearchFn>()
-        .mockImplementation(async (term: string) => {
-          // Only augment Fresh Strawberries
-          if (term === "Fresh Strawberries") {
-            return [makeProduct({ regular: 3.99, promo: 1.99 })];
-          }
+  it.each([
+    ["holds only unreadable offers", { eventPageId: "page-2", page: "2" }],
+    ["has no ID", { page: "2" }],
+  ])("marks the ad degraded when one of its pages %s", async (_, secondPage) => {
+    fetchMock.mockImplementation(async (input: string | Request | URL) => {
+      const url = urlOf(input);
 
-          return [];
-        });
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      expect(result.meta?.augmentedCount).toBe(1);
-    });
-
-    it("reports augmentedCount of 0 when no deals are matched", async () => {
-      setupPrintAdFetch();
-
-      const searchProducts: ProductSearchFn = vi.fn<ProductSearchFn>().mockResolvedValue([]);
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      expect(result.meta?.augmentedCount).toBe(0);
-    });
-
-    it("skips augmentation and leaves meta.augmentedCount undefined when searchProducts not provided", async () => {
-      setupPrintAdFetch();
-
-      const result = await getQfcWeeklyDeals({ locationId: "70500847" });
-
-      expect(result.meta?.augmentedCount).toBeUndefined();
-
-      for (const deal of result.deals) {
-        expect(deal.price).toBe("See print ad");
+      if (url.includes("digitalads/v1/circulars")) {
+        return mockOkResponse(MOCK_CIRCULARS_RESPONSE);
       }
-    });
 
-    it("prefers a promo-priced product over a regular-only product", async () => {
-      setupPrintAdFetch();
-
-      const searchProducts: ProductSearchFn = vi
-        .fn<ProductSearchFn>()
-        .mockImplementation(async (term: string) => {
-          if (term === "Fresh Strawberries") {
-            return [
-              // First result: regular price only
-              makeProduct({
-                productId: "0000000000001",
-                regular: 5.0,
-              }),
-              // Second result: has promo price
-              makeProduct({
-                productId: "0000000000002",
-                regular: 3.99,
-                promo: 1.99,
-              }),
-            ];
-          }
-
-          return [];
-        });
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      const strawberry = result.deals.find((d) => d.title === "Fresh Strawberries");
-
-      // Should use the promo-priced product, not the first one
-      expect(strawberry?.price).toBe("$1.99");
-      expect(strawberry?.savings).toBeDefined();
-    });
-
-    it("handles search error for an individual deal gracefully", async () => {
-      setupPrintAdFetch();
-
-      const searchProducts: ProductSearchFn = vi
-        .fn<ProductSearchFn>()
-        .mockRejectedValue(new Error("Network error"));
-
-      // Should not throw — deals returned unchanged with "See print ad"
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      expect(result.deals).toHaveLength(2);
-
-      for (const deal of result.deals) {
-        expect(deal.price).toBe("See print ad");
+      if (url.includes("/pages/page-1")) {
+        return mockOkResponse(MOCK_PAGE_RESPONSE);
       }
-    });
 
-    it("calls searchProducts with the deal title and correct locationId", async () => {
-      setupPrintAdFetch();
-      const searchProducts = vi.fn<ProductSearchFn>().mockResolvedValue([]);
-
-      await getQfcWeeklyDeals({
-        locationId: "70500847",
-        searchProducts,
-      });
-
-      const calledTerms = searchProducts.mock.calls.map((c) => c[0]);
-      expect(calledTerms).toContain("Fresh Strawberries");
-      expect(calledTerms).toContain("Boneless Chicken Breast");
-
-      for (const call of searchProducts.mock.calls) {
-        expect(call[1]).toBe("70500847");
-        expect(call[2]).toBe(5); // augmentation uses limit 5
+      if (url.includes("/pages/page-2")) {
+        return mockOkResponse({ contents: [{ contentType: "Offer", mapConfig: "{" }] });
       }
+
+      return mockOkResponse({ pages: [...MOCK_LISTING_RESPONSE.pages, secondPage] });
     });
+
+    const result = await getQfcWeeklyDeals({ locationId: "70500847" });
+
+    expect(result.deals).toHaveLength(2);
+    expect(result.meta?.degraded).toBe(true);
+  });
+
+  it("does not present an ad that has not started", async () => {
+    setupPrintAdFetch({
+      data: [{ ...MOCK_PRINT_CIRCULAR, eventStartDate: new Date(now + 86_400_000).toISOString() }],
+    });
+
+    await expect(getQfcWeeklyDeals({ locationId: "70500847" })).rejects.toThrow(
+      /Failed to fetch deals/,
+    );
   });
 
   describe("print-deal enrichment", () => {
@@ -732,18 +594,6 @@ describe("getQfcWeeklyDeals", () => {
       expect(result.deals.map((deal) => deal.price)).toEqual(
         Array.from({ length: 30 }, (_, index) => `$${index + 1}.00`),
       );
-      expect(probe.peak()).toBeLessThanOrEqual(10);
-      expect(probe.peak()).toBeGreaterThan(1);
-    });
-
-    it("keeps at most ten price searches in flight", async () => {
-      const probe = concurrencyProbe();
-      setupPrintAdWithOffers(30);
-      const searchProducts = vi.fn<ProductSearchFn>(() => probe.run(() => []));
-
-      await getQfcWeeklyDeals({ locationId: "70500847", searchProducts });
-
-      expect(searchProducts).toHaveBeenCalledTimes(30);
       expect(probe.peak()).toBeLessThanOrEqual(10);
       expect(probe.peak()).toBeGreaterThan(1);
     });
@@ -767,40 +617,6 @@ describe("getQfcWeeklyDeals", () => {
         expect(result.warnings).toContainEqual({
           code: "print_ad_offers_partial",
           details: { failedOffers: failures, totalOffers: 10 },
-        });
-        expect(result.meta?.degraded === true).toBe(degraded);
-      },
-    );
-
-    it.each([
-      [2, false],
-      [3, true],
-    ])(
-      "with %i of 10 price searches failed, marks the refresh degraded: %s",
-      async (failures, degraded) => {
-        setupPrintAdWithOffers(10);
-
-        // A malformed search response is a failed lookup, not a product without a match.
-        const searchProducts = vi.fn<ProductSearchFn>(async (term) => {
-          const dealNumber = Number(term.split(" ")[1]);
-
-          if (dealNumber > failures) {
-            return [];
-          }
-
-          if (dealNumber % 2 === 0) {
-            return [{ productId: 42 }];
-          }
-
-          throw new Error("Product search unavailable");
-        });
-
-        const result = await getQfcWeeklyDeals({ locationId: "70500847", searchProducts });
-
-        expect(result.deals).toHaveLength(10);
-        expect(result.warnings).toContainEqual({
-          code: "search_augmentation_partial",
-          details: { failedSearches: failures, totalSearches: 10 },
         });
         expect(result.meta?.degraded === true).toBe(degraded);
       },
@@ -1135,12 +951,12 @@ describe("getQfcWeeklyDeals", () => {
           return Promise.resolve(mockOkResponse(MOCK_CIRCULARS_RESPONSE));
         }
 
-        if (url.includes("przone.net")) {
-          return Promise.resolve(mockOkResponse(MOCK_LISTING_RESPONSE));
-        }
-
         if (url.includes("/pages/")) {
           return Promise.resolve(mockOkResponse(MOCK_PAGE_RESPONSE));
+        }
+
+        if (url.includes("przone.net")) {
+          return Promise.resolve(mockOkResponse(MOCK_LISTING_RESPONSE));
         }
 
         return Promise.reject(new Error(`Unmocked URL: ${url}`));

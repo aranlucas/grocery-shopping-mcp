@@ -41,7 +41,7 @@ Signing in links your Kroger account. Clients that need a local proxy can run `p
 
 `get_shopping_profile` returns the store, pantry, equipment and recent orders. `update_inventory` changes the pantry, `record_order` logs a finished purchase, and `get_weekly_deals` lists the current ad. To plan meals across conversations, use [saved meal plans](docs/meal-plans.md) (`create_meal_plan`, `get_meal_plan`, `update_meal_plan`, `prepare_meal_plan`).
 
-Prices are estimates and ads can be stale. Confirm store, fulfillment, availability and price in Kroger before checkout.
+Prices are estimates. Deal prices come from the printed weekly ad and may need a digital coupon or a minimum quantity. If the ad cannot be read, sale prices from product search stand in, with a warning. A cached ad older than six hours is still shown while it runs, and asking for it refreshes it in the background. Confirm store, fulfillment, availability and price in Kroger before checkout.
 
 ## Cart safety
 

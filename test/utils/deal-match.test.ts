@@ -77,6 +77,15 @@ describe("findDealForItem", () => {
     expect(findDealForItem("whole milk", deals)?.id).toBe("best");
   });
 
+  it("prefers the closer title when several contain every word", () => {
+    const deals = [
+      makeDeal({ id: "croissants", title: "Schwartz Brothers Butter Croissants" }),
+      makeDeal({ id: "butter", title: "QFC Butter" }),
+    ];
+
+    expect(findDealForItem("butter", deals)?.id).toBe("butter");
+  });
+
   it("does not match unrelated deal titles", () => {
     const deals = [makeDeal({ title: "Frozen Pizza, Family Size" })];
     expect(findDealForItem("whole milk", deals)).toBeUndefined();

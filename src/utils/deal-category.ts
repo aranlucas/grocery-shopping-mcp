@@ -1,5 +1,7 @@
 type CategoryPattern = { category: KeywordCategory; pattern: RegExp };
 
+type TitledDeal = { title: string };
+
 type CategoryKeywordsEntry = [KeywordCategory, string[]];
 /**
  * Deterministic keyword classifier that groups weekly-deal titles into meal-
@@ -235,6 +237,13 @@ function normalizeTitle(title: string): string {
     .normalize("NFD")
     .replaceAll(/[\u0300-\u036F]/g, "")
     .toLowerCase();
+}
+
+/** Deals in meal-planning order: dinner ingredients before drinks and household goods. */
+export function sortDealsByCategory<T extends TitledDeal>(deals: readonly T[]) {
+  return deals
+    .map((deal) => ({ ...deal, category: classifyDealCategory(deal.title) }))
+    .toSorted((a, b) => DEAL_CATEGORIES.indexOf(a.category) - DEAL_CATEGORIES.indexOf(b.category));
 }
 
 export function classifyDealCategory(title: string): DealCategory {

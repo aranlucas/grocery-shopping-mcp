@@ -65,6 +65,7 @@ export function buildServer(
       preferredLocation,
       productClient: clients.productClient,
       weeklyDealsCache,
+      waitUntil,
     });
 
     registerCartTools(server, {

@@ -37,8 +37,8 @@ const OTHER_STORE = {
 
 const CACHE_KEY = buildWeeklyDealsCacheKey({
   locationId: STORE_ID,
-  limit: 50,
-  pageLimit: 2,
+  limit: 40,
+  pageLimit: 3,
 });
 
 function dealsResponse(overrides: Partial<QfcDealsApiResponse> = {}): QfcDealsApiResponse {
@@ -98,7 +98,7 @@ describe("shopping profile with weekly deals", () => {
     const now = Date.now();
 
     const entry: WeeklyDealsCacheEntry = {
-      version: 1,
+      version: 2,
       createdAt: now,
       freshUntil: now + 60_000,
       staleUntil: now + 120_000,
@@ -132,8 +132,8 @@ describe("shopping profile with weekly deals", () => {
     expect(fetchDeals).toHaveBeenCalledWith(
       expect.objectContaining({
         locationId: STORE_ID,
-        limit: 50,
-        pageLimit: 2,
+        limit: 40,
+        pageLimit: 3,
       }),
     );
     expect(cache.has(CACHE_KEY)).toBe(true);
@@ -184,23 +184,35 @@ describe("shopping profile with weekly deals", () => {
     expect(result.text).toContain("Rice x2");
   });
 
-  it("labels stale fallback offers and preserves upstream warnings", async () => {
+  it("plans from a running ad at once while its refresh is still pending", async () => {
     seedCache({
       freshUntil: Date.now() - 60_000,
       data: dealsResponse({
         warnings: [legacyWarning("Member prices require a loyalty card.")],
       }),
     });
-    fetchDeals.mockRejectedValue(new Error("Service unavailable"));
+    fetchDeals.mockReturnValue(new Promise(() => {}));
     const result = await call({ includeWeeklyDeals: true });
     expect(result.isError).toBe(false);
     expect(result.text).toContain("cache=stale");
-    expect(result.text).toContain("offers may have ended");
     expect(result.text).toContain("Member prices require a loyalty card");
     expect(result.text).toContain("Black beans");
   });
 
-  it("keeps pantry planning available when a refresh fails beyond the stale grace period", async () => {
+  it("lists dinner ingredients before front-page drinks", async () => {
+    fetchDeals.mockResolvedValue(
+      dealsResponse({
+        deals: [
+          { id: "wine", title: "Cabernet Sauvignon", price: "$12.97", source: "print" },
+          { id: "chicken", title: "Boneless Chicken Breasts", price: "$2.99", source: "print" },
+        ],
+      }),
+    );
+    const { text } = await call({ includeWeeklyDeals: true });
+    expect(text.indexOf("Chicken Breasts")).toBeLessThan(text.indexOf("Cabernet"));
+  });
+
+  it("keeps pantry planning available when the ad has ended and the new one cannot be read", async () => {
     seedCache({
       freshUntil: Date.now() - 120_000,
       staleUntil: Date.now() - 60_000,
@@ -227,14 +239,14 @@ describe("shopping profile with weekly deals", () => {
           loyalty: "With card",
           disclaimer: "Must buy 5",
           validFrom: "2026-09-09",
-          validTill: "2026-09-15",
+          validTill: "2099-09-15",
         })),
       }),
     });
     const result = await call({ includeWeeklyDeals: true });
     expect(result.text).toContain("Showing 10 of 12 offers");
     expect(result.text).toContain(
-      "Offer 10 | 12 oz | $2.00 | Save $1 | With card | Must buy 5 | from 2026-09-09 | until 2026-09-15",
+      "Offer 10 | 12 oz | $2.00 | Save $1 | With card | Must buy 5 | from 2026-09-09 | until 2099-09-15",
     );
     expect(result.text).not.toContain("Offer 11");
     expect(result.text).toContain("get_weekly_deals for more offers");
@@ -251,21 +263,5 @@ describe("shopping profile with weekly deals", () => {
     expect(fetchDeals).not.toHaveBeenCalled();
     const enabled = await call({ includeWeeklyDeals: "true" });
     expect(enabled.text).toContain("Black beans");
-  });
-
-  it("keeps stale fallback when the refresh exceeds its deadline instead of caching partial data", async () => {
-    seedCache({ freshUntil: Date.now() - 60_000 });
-    const originalCache = cache.get(CACHE_KEY);
-
-    const signal = AbortSignal.abort(new DOMException("Deal request timed out", "TimeoutError"));
-
-    vi.spyOn(AbortSignal, "timeout").mockReturnValue(signal);
-    fetchDeals.mockResolvedValue(dealsResponse({ deals: [] }));
-    const result = await call({ includeWeeklyDeals: true });
-    expect(result.isError).toBe(false);
-    expect(result.text).toContain("cache=stale");
-    expect(result.text).toContain("Black beans");
-    expect(fetchDeals).toHaveBeenCalledWith(expect.objectContaining({ signal }));
-    expect(cache.get(CACHE_KEY)).toBe(originalCache);
   });
 });

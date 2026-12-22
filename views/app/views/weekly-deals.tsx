@@ -264,13 +264,7 @@ export function WeeklyDealsView({ data, app, canCallTools, hostContext }: Weekly
 
   const handleBack = useCallback(() => setSearchResult(null), [setSearchResult]);
 
-  const warnings = data.warnings?.length
-    ? data.warnings
-    : data.cache?.state === "stale"
-      ? [
-          "Showing saved deals because the latest refresh failed. Check the offer dates before shopping.",
-        ]
-      : [];
+  const warnings = data.warnings ?? [];
 
   if (searchResult) {
     return (

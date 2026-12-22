@@ -232,6 +232,19 @@ const MAX_INGREDIENT_CHARS = 300;
 
 const MAX_NUTRIENTS = 8;
 
+/** The shared cap for ingredient statements; the ellipsis shows that text is missing. */
+export function truncateIngredients(statement: string | undefined): string | undefined {
+  const ingredients = statement?.trim();
+
+  if (!ingredients) {
+    return undefined;
+  }
+
+  return ingredients.length > MAX_INGREDIENT_CHARS
+    ? `${ingredients.slice(0, MAX_INGREDIENT_CHARS)}…`
+    : ingredients;
+}
+
 function formatProductFacts(product: Product): string[] {
   const lines: string[] = [];
 
@@ -262,16 +275,10 @@ function formatProductFacts(product: Product): string[] {
   }
 
   const nutrition = product.nutritionInformation;
-  const ingredients = nutrition?.ingredientStatement?.trim();
+  const ingredients = truncateIngredients(nutrition?.ingredientStatement);
 
   if (ingredients) {
-    lines.push(
-      `  ingredients: ${
-        ingredients.length > MAX_INGREDIENT_CHARS
-          ? `${ingredients.slice(0, MAX_INGREDIENT_CHARS)}…`
-          : ingredients
-      }`,
-    );
+    lines.push(`  ingredients: ${ingredients}`);
   }
 
   const nutrients = (nutrition?.nutrients ?? []).slice(0, MAX_NUTRIENTS).flatMap((nutrient) => {

@@ -4,6 +4,18 @@ import { mealPlanSchema } from "./domain/meal-plan.js";
 
 const APP_VIEW_META_KEY = "dev.aranlucas/view";
 
+/** Links only the app renders. Hosts pass `_meta` to the app, not to the model. */
+const PRODUCT_LINKS_META_KEY = "dev.aranlucas/product-links";
+
+const productLinkSchema = Schema.Struct({
+  imageUrl: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+});
+
+const productLinksSchema = Schema.Record(Schema.String, productLinkSchema);
+
+type ProductLinks = (typeof productLinkSchema)["Type"];
+
 const dealSchema = Schema.Struct({
   title: Schema.String,
   details: Schema.optional(Schema.String),
@@ -170,6 +182,8 @@ export const appPayloadSchemas = {
   }),
   get_weekly_deals: Schema.Struct({
     deals: Schema.mutable(Schema.Array(dealSchema)),
+    total: Schema.optional(Schema.Finite),
+    nextOffset: Schema.optional(Schema.Finite),
     validFrom: Schema.optional(Schema.String),
     validTill: Schema.optional(Schema.String),
     cache: Schema.optional(Schema.Struct({ state: Schema.Literals(["miss", "fresh", "stale"]) })),
@@ -303,6 +317,44 @@ export function appResult<View extends AppViewName>(
   };
 }
 
+/** A product search whose image and page links travel in `_meta`, keyed by UPC. */
+export function productOptionsResult(payload: AppResultPayloads["search_products"]) {
+  const links: Record<string, ProductLinks> = {};
+
+  const results = payload.results.map((group) => ({
+    ...group,
+    products: group.products.map(({ imageUrl, url, ...product }) => {
+      // `_meta` must be JSON, so a missing link is left out rather than undefined.
+      links[product.upc] = { ...(imageUrl && { imageUrl }), ...(url && { url }) };
+
+      return product;
+    }),
+  }));
+
+  const result = appResult("search_products", { ...payload, results });
+
+  return { ...result, _meta: { ...result._meta, [PRODUCT_LINKS_META_KEY]: links } };
+}
+
+function withProductLinks(
+  payload: AppResultPayloads["search_products"],
+  meta: ViewResult["_meta"],
+): AppResultPayloads["search_products"] {
+  const links = Schema.decodeUnknownResult(productLinksSchema)(meta?.[PRODUCT_LINKS_META_KEY]);
+
+  if (Result.isFailure(links)) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    results: payload.results.map((group) => ({
+      ...group,
+      products: group.products.map((product) => ({ ...product, ...links.success[product.upc] })),
+    })),
+  };
+}
+
 type ViewResult = Pick<McpSchema.CallToolResult, "_meta" | "structuredContent"> & {
   readonly content?: ReadonlyArray<unknown>;
   readonly isError?: boolean;
@@ -315,6 +367,16 @@ export function parseAppResult(result: ViewResult | null | undefined): AppData |
 
   if (!structuredContent || !isAppViewName(view)) {
     return null;
+  }
+
+  if (view === "search_products") {
+    const products = Schema.decodeUnknownResult(appPayloadSchemas.search_products)(
+      structuredContent,
+    );
+
+    return Result.isSuccess(products)
+      ? { ...withProductLinks(products.success, result?._meta), view }
+      : null;
   }
 
   const parsed = Schema.decodeUnknownResult(appPayloadSchemas[view])(structuredContent);

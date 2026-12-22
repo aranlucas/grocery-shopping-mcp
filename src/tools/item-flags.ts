@@ -5,7 +5,7 @@ import {
 } from "../services/weekly-deals/service.js";
 /**
  * Best-effort pantry/deal annotations shared by `shop_for_items` and
- * `create_shopping_list`: a short " | in pantry" / " | on sale: $X" suffix
+ * `create_shopping_list`: a short " | in pantry" / " | related ad: X" suffix
  * per line, saving the model a separate `get_shopping_profile` or
  * `get_weekly_deals` call. Both flags are best-effort — any storage or cache
  * error yields no flag, never a failed tool call.
@@ -67,7 +67,8 @@ export function dealFlagLabel(requestedName: string, deals: Deal[]): string | un
     return undefined;
   }
 
-  return deal.price ? `on sale: ${deal.price}` : "on sale";
+  // Names the ad item: a loose title match must not read as this product's price.
+  return `related ad: ${[deal.title, deal.price].filter(Boolean).join(", ")}`;
 }
 
 export function itemFlagLabels(

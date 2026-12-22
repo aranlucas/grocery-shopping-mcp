@@ -7,7 +7,7 @@
  */
 import type { NormalizedWeeklyDeal } from "../services/qfc-weekly-deals.js";
 
-type RankedDeal = { deal: Deal; ratio: number };
+type RankedDeal = { deal: Deal; ratio: number; titleTokens: number };
 
 export type Deal = NormalizedWeeklyDeal;
 
@@ -43,8 +43,18 @@ export function findDealForItem(itemName: string, deals: Deal[]): Deal | undefin
     const ratio = matchedCount / itemTokens.length;
     const allMatch = matchedCount === itemTokens.length;
 
-    if ((allMatch || ratio >= OVERLAP_THRESHOLD) && (!best || ratio > best.ratio)) {
-      best = { deal, ratio };
+    if (!allMatch && ratio < OVERLAP_THRESHOLD) {
+      continue;
+    }
+
+    // On a tie the shorter title is the closer match: "butter" is
+    // "QFC Butter" before "Schwartz Brothers Butter Croissants".
+    if (
+      !best ||
+      ratio > best.ratio ||
+      (ratio === best.ratio && dealTokens.size < best.titleTokens)
+    ) {
+      best = { deal, ratio, titleTokens: dealTokens.size };
     }
   }
 

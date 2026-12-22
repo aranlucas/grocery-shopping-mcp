@@ -42,7 +42,7 @@ function makeCacheEntry(overrides: Partial<WeeklyDealsCacheEntry> = {}): WeeklyD
   const now = Date.now();
 
   return {
-    version: 1,
+    version: 2,
     createdAt: now,
     freshUntil: now + 60_000,
     staleUntil: now + 120_000,
@@ -88,7 +88,7 @@ describe("pantryFlagLabel", () => {
 // ---------------------------------------------------------------------------
 
 describe("dealFlagLabel", () => {
-  it("includes the price when the matched deal has one", () => {
+  it("names the ad item with its price, so a loose match is not read as this product's price", () => {
     const deals = [
       {
         id: "d1",
@@ -98,10 +98,10 @@ describe("dealFlagLabel", () => {
       },
     ];
 
-    expect(dealFlagLabel("whole milk", deals)).toBe("on sale: $2.99");
+    expect(dealFlagLabel("whole milk", deals)).toBe("related ad: Kroger Whole Milk, Gallon, $2.99");
   });
 
-  it("falls back to a plain 'on sale' label when the deal has no price", () => {
+  it("names only the ad item when the deal has no price", () => {
     const deals = [
       {
         id: "d1",
@@ -110,7 +110,7 @@ describe("dealFlagLabel", () => {
       },
     ];
 
-    expect(dealFlagLabel("whole milk", deals)).toBe("on sale");
+    expect(dealFlagLabel("whole milk", deals)).toBe("related ad: Kroger Whole Milk, Gallon");
   });
 
   it("returns undefined when no deal matches", () => {
@@ -137,7 +137,10 @@ describe("itemFlagLabels", () => {
       },
     ];
 
-    expect(itemFlagLabels("whole milk", pantry, deals)).toEqual(["in pantry", "on sale: $2.99"]);
+    expect(itemFlagLabels("whole milk", pantry, deals)).toEqual([
+      "in pantry",
+      "related ad: Kroger Whole Milk, Gallon, $2.99",
+    ]);
     expect(itemFlagLabels("bread", pantry, deals)).toEqual([]);
   });
 });
@@ -192,8 +195,8 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 50,
-      pageLimit: 2,
+      limit: 40,
+      pageLimit: 3,
     });
 
     store.set(cacheKey, JSON.stringify(makeCacheEntry({ data: makeDealsResponse({ deals }) })));
@@ -203,7 +206,7 @@ describe("getDealsForFlags", () => {
     expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual(deals);
   });
 
-  it("returns deals from a stale-but-within-grace cache entry", async () => {
+  it("returns deals from a stale entry whose ad is still running", async () => {
     const deals = [
       {
         id: "d1",
@@ -218,8 +221,8 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 50,
-      pageLimit: 2,
+      limit: 40,
+      pageLimit: 3,
     });
 
     store.set(
@@ -243,14 +246,14 @@ describe("getDealsForFlags", () => {
     expect(await Effect.runPromise(getDealsForFlags(cache, "70500847"))).toEqual([]);
   });
 
-  it("returns an empty list when the cache entry is past its stale grace window", async () => {
+  it("returns an empty list once the cached ad has ended", async () => {
     const now = Date.now();
     const store = new Map<string, string>();
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 50,
-      pageLimit: 2,
+      limit: 40,
+      pageLimit: 3,
     });
 
     store.set(
@@ -268,8 +271,8 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 50,
-      pageLimit: 2,
+      limit: 40,
+      pageLimit: 3,
     });
 
     store.set(cacheKey, "{not-valid-json");

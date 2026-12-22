@@ -10,7 +10,7 @@ import type {
 } from "./weekly-deals/schema.js";
 
 import { isAppError } from "../errors.js";
-import { fetchWebResponse } from "../utils/fetch.js";
+import { fetchWebText } from "../utils/fetch.js";
 import { safeJsonParse } from "../utils/json.js";
 import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
 import {
@@ -26,7 +26,6 @@ import {
 
 type JsonResponse<TSchema extends Schema.ConstraintDecoder<unknown>> = {
   data: TSchema["Type"];
-  response: Response;
 };
 
 type CircularsParams = {
@@ -89,14 +88,6 @@ type PrintDealsResult = {
 
 type EnrichedOffer = { deal: NormalizedWeeklyDeal; outcome: "enriched" | "failed" | "skipped" };
 
-type AugmentedDealsResult = {
-  augmented: NormalizedWeeklyDeal[];
-  augmentedCount: number;
-  searches: EnrichmentTally;
-};
-
-type AugmentedDeal = { deal: NormalizedWeeklyDeal; failed: boolean };
-
 export type {
   NormalizedWeeklyDeal,
   QfcDealsApiResponse,
@@ -114,10 +105,7 @@ const DACS_PUBLIC_API_KEY = "bqwwosbzrzcvffztxzyczieljzsahmkp";
 
 const DEFAULT_QFC_LOCATION_ID = "70500847";
 
-/**
- * Offer-detail and price lookups in flight at once. A refresh makes about one
- * of each per deal (up to 50), so unbounded fan-out would start ~100 at once.
- */
+/** Offer-detail lookups in flight at once; a refresh makes one per deal. */
 const ENRICHMENT_CONCURRENCY = 10;
 
 /** A refresh missing more than this share of its enrichment lookups is degraded, so it is not cached. */
@@ -139,6 +127,7 @@ export interface QfcWeeklyDealsOptions {
   limit?: number;
   pageLimit?: number;
 
+  /** Finds sale items when the ad itself cannot be read. Never used to price ad offers. */
   searchProducts?: ProductSearchFn;
   signal?: AbortSignal;
 }
@@ -215,21 +204,20 @@ async function fetchJson<TSchema extends Schema.ConstraintDecoder<unknown>>(
 
   const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
 
-  const response = await Effect.runPromise(fetchWebResponse(new Request(url, { ...init, signal })));
-  const text = await response.text();
+  const { status, text } = await Effect.runPromise(
+    fetchWebText(new Request(url, { ...init, signal })),
+  );
 
   const parsed = text
     ? Result.match(safeJsonParse(text), {
         onSuccess: (value) => value,
         onFailure: () => {
-          throw new Error(
-            `Invalid JSON from ${url} (status ${response.status}): ${text.slice(0, 200)}`,
-          );
+          throw new Error(`Invalid JSON from ${url} (status ${status}): ${text.slice(0, 200)}`);
         },
       })
     : {};
 
-  if (!response.ok) {
+  if (status < 200 || status > 299) {
     const errorDetails = Schema.decodeUnknownResult(Schema.Struct({ errors: Schema.Unknown }))(
       parsed,
     );
@@ -239,7 +227,7 @@ async function fetchJson<TSchema extends Schema.ConstraintDecoder<unknown>>(
         ? JSON.stringify(errorDetails.success.errors)
         : JSON.stringify(parsed).slice(0, 400);
 
-    throw new Error(`HTTP ${response.status} for ${url}: ${errorText}`);
+    throw new Error(`HTTP ${status} for ${url}: ${errorText}`);
   }
 
   const validated = Schema.decodeUnknownResult(schema)(parsed);
@@ -248,7 +236,7 @@ async function fetchJson<TSchema extends Schema.ConstraintDecoder<unknown>>(
     throw new Error(`Invalid response from ${url}: ${validated.failure.message}`);
   }
 
-  return { data: validated.success, response };
+  return { data: validated.success };
 }
 
 async function fetchQfcWeeklyCirculars(params: CircularsParams): Promise<Circular[]> {
@@ -275,13 +263,14 @@ function selectCurrentCirculars(circulars: Circular[]) {
     return Number.isFinite(start) && Number.isFinite(end) && start <= now && now <= end;
   });
 
+  // Only ads running now: a future or ended ad's prices are not available in store.
   const shoppable =
     active.find((c) => c.circularType === "weeklyAd" && c.tags.includes("SHOPPABLE")) ??
-    circulars.find((c) => c.circularType === "weeklyAd" && !c.previewCircular);
+    active.find((c) => c.circularType === "weeklyAd" && !c.previewCircular);
 
   const print =
     active.find((c) => c.circularType === "print" && c.tags.includes("CLASSIC_VIEW")) ??
-    circulars.find((c) => c.circularType === "print" && !c.previewCircular);
+    active.find((c) => c.circularType === "print" && !c.previewCircular);
 
   return { shoppable, print };
 }
@@ -525,6 +514,23 @@ function parseDacsOfferFromMapConfig(mapConfig: string): ParsedDacsOffer | null 
   };
 }
 
+/** A page may hold no offers, but one whose offers are all unreadable has failed. */
+function parsePageOffers(page: DacsPageResponse): ParsedDacsOffer[] {
+  const listed = (page.contents ?? []).filter((content) => content.contentType === "Offer");
+
+  const offers = listed.flatMap((content) => {
+    const parsed = content.mapConfig ? parseDacsOfferFromMapConfig(content.mapConfig) : null;
+
+    return parsed ? [parsed] : [];
+  });
+
+  if (listed.length > 0 && offers.length === 0) {
+    throw new Error(`None of the page's ${listed.length} offers could be read.`);
+  }
+
+  return offers;
+}
+
 function normalizeDacsText(value: string | null | undefined): string | undefined {
   const normalized = value?.replaceAll(/\s+/g, " ").trim();
 
@@ -602,11 +608,11 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
 
   const pageResponses = await Promise.all(
     selectedPages.map(async (page) => {
-      if (!page.eventPageId) {
-        return { contents: [], error: undefined };
-      }
-
       try {
+        if (!page.eventPageId) {
+          throw new Error("The ad lists a page without an ID.");
+        }
+
         const response = await fetchPrintAdPage({
           eventId: params.printCircular.eventId,
           eventPageId: page.eventPageId,
@@ -614,9 +620,9 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
           signal: params.signal,
         });
 
-        return { contents: response.contents ?? [], error: undefined };
+        return { offers: parsePageOffers(response), error: undefined };
       } catch (error) {
-        return { contents: [], error };
+        return { offers: [], error };
       }
     }),
   );
@@ -629,23 +635,7 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
     throw new Error(`All print-ad pages failed: ${safeErrorMessage(firstFailure)}`);
   }
 
-  const parsedOffers: ParsedDacsOffer[] = [];
-
-  for (const page of pageResponses) {
-    for (const content of page.contents || []) {
-      if (content.contentType !== "Offer" || !content.mapConfig) {
-        continue;
-      }
-
-      const parsed = parseDacsOfferFromMapConfig(content.mapConfig);
-
-      if (!parsed) {
-        continue;
-      }
-
-      parsedOffers.push(parsed);
-    }
-  }
+  const parsedOffers = pageResponses.flatMap((page) => page.offers);
 
   const selectedOffers = dedupeDealsById(parsedOffers).slice(0, limit);
 
@@ -681,9 +671,10 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
     }
   });
 
-  if (failedPageCount > 0 && offers.length === 0) {
+  // A running ad always has offers. Reading none must not replace a cached ad.
+  if (offers.length === 0) {
     throw new Error(
-      `Print-ad pages partially failed and returned no offers (${failedPageCount}/${selectedPages.length} failed).`,
+      `The print ad returned no readable offers (${failedPageCount}/${selectedPages.length} pages failed).`,
     );
   }
 
@@ -695,67 +686,6 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
       failed: offers.filter((offer) => offer.outcome === "failed").length,
       total: offers.filter((offer) => offer.outcome !== "skipped").length,
     },
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Search API augmentation for print-ad deals
-// ---------------------------------------------------------------------------
-
-/** A deal's candidate products, or undefined when the search failed or returned malformed data. */
-async function searchDealProducts(
-  searchProducts: ProductSearchFn,
-  deal: NormalizedWeeklyDeal,
-  locationId: string,
-): Promise<DealProduct[] | undefined> {
-  try {
-    const parsed = Schema.decodeUnknownResult(productSearchProductsSchema)(
-      await searchProducts(deal.title, locationId, 5),
-    );
-
-    return Result.isSuccess(parsed) ? parsed.success : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function augmentPrintDealsWithSearchApi(
-  deals: NormalizedWeeklyDeal[],
-  searchProducts: ProductSearchFn,
-  locationId: string,
-): Promise<AugmentedDealsResult> {
-  const results = await mapEnrichment(deals, async (deal): Promise<AugmentedDeal> => {
-    const products = await searchDealProducts(searchProducts, deal, locationId);
-
-    if (products === undefined) {
-      return { deal, failed: true };
-    }
-
-    const match =
-      products.find((p) => normalizeKrogerPrice(p.items?.[0]?.price).regularPrice !== undefined) ??
-      products.find((p) => normalizeKrogerPrice(p.items?.[0]?.price).price !== undefined);
-
-    if (!match) {
-      return { deal, failed: false };
-    }
-
-    const { price, savings } = productDealPrice(match);
-
-    if (!price) {
-      return { deal, failed: false };
-    }
-
-    return { deal: { ...deal, price, savings }, failed: false };
-  });
-
-  const augmented = results.map((result) => result.deal);
-
-  const augmentedCount = augmented.filter((d, i) => d.price !== deals[i].price).length;
-
-  return {
-    augmented,
-    augmentedCount,
-    searches: { failed: results.filter((result) => result.failed).length, total: deals.length },
   };
 }
 
@@ -802,33 +732,6 @@ export async function getQfcWeeklyDeals(
         signal: options.signal,
       });
 
-      let finalDeals = deals;
-      let augmentedCount: number | undefined;
-      // Price lookups made for the print deals; none without a product search.
-      let searches: EnrichmentTally = { failed: 0, total: 0 };
-      let augmentationFailed = false;
-
-      if (options.searchProducts && deals.length > 0) {
-        try {
-          const result = await augmentPrintDealsWithSearchApi(
-            deals,
-            options.searchProducts,
-            locationId,
-          );
-
-          finalDeals = result.augmented;
-          augmentedCount = result.augmentedCount;
-          searches = result.searches;
-        } catch (error) {
-          augmentationFailed = true;
-          warnings.push(
-            weeklyDealWarning("search_augmentation_failed", {
-              error: safeErrorMessage(error),
-            }),
-          );
-        }
-      }
-
       if (failedPageCount > 0) {
         warnings.push(
           weeklyDealWarning("print_ad_partial", {
@@ -847,26 +750,11 @@ export async function getQfcWeeklyDeals(
         );
       }
 
-      if (searches.failed > 0) {
-        warnings.push(
-          weeklyDealWarning("search_augmentation_partial", {
-            failedSearches: searches.failed,
-            totalSearches: searches.total,
-          }),
-        );
-      }
-
       const meta: NonNullable<QfcDealsApiResponse["meta"]> = {
         pageCount,
-        augmentedCount,
       };
 
-      if (
-        failedPageCount > 0 ||
-        augmentationFailed ||
-        enrichmentDegraded(offerDetails) ||
-        enrichmentDegraded(searches)
-      ) {
+      if (failedPageCount > 0 || enrichmentDegraded(offerDetails)) {
         meta.degraded = true;
       }
 
@@ -877,7 +765,7 @@ export async function getQfcWeeklyDeals(
         shoppableCircular,
         printCircular,
         warnings,
-        deals: finalDeals,
+        deals,
         meta,
       });
     } catch (error) {

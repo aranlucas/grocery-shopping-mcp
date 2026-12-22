@@ -14,11 +14,17 @@ export type WeeklyDealsCacheParams = {
   pageLimit: number;
 };
 
-export const WEEKLY_DEALS_CACHE_VERSION = 1;
+/** Version 1 entries may hold ad prices overwritten by unrelated products. */
+export const WEEKLY_DEALS_CACHE_VERSION = 2;
 
-export const FALLBACK_FRESH_CACHE_MS = 6 * 60 * 60 * 1000;
+/** After this, an ad that is still running is served while it refreshes. */
+export const AD_FRESH_MS = 6 * 60 * 60 * 1000;
 
-export const STALE_GRACE_MS = 48 * 60 * 60 * 1000;
+/** Search-derived deals stand in for an unreadable ad, so they are kept briefly. */
+export const SEARCH_DEALS_TTL_MS = 60 * 60 * 1000;
+
+/** Minimum gap between background refreshes, so a failing source is not hit on every call. */
+const REFRESH_CLAIM_SECONDS = 10 * 60;
 
 export type CacheReadResult =
   | { kind: "miss" }
@@ -35,6 +41,11 @@ export type CacheReadResult =
 export interface WeeklyDealsCache {
   read(key: string): Effect.Effect<CacheReadResult, AppError>;
   write(key: string, data: QfcDealsApiResponse): Effect.Effect<void, AppError>;
+  /**
+   * True when this caller should refresh the entry. Advisory: KV is eventually
+   * consistent, so two callers may both be told to refresh.
+   */
+  claimRefresh(key: string): Effect.Effect<boolean, AppError>;
 }
 
 export function buildWeeklyDealsCacheKey(params: WeeklyDealsCacheParams): string {
@@ -92,28 +103,17 @@ export function readWeeklyDealsCache(
   );
 }
 
-export function getLatestCircularEndTime(result: QfcDealsApiResponse): number | null {
-  const candidates = [
-    result.shoppableCircular?.eventEndDate,
-    result.printCircular?.eventEndDate,
-  ].flatMap((value) => {
-    const timestamp = value ? Date.parse(value) : Number.NaN;
-
-    return Number.isFinite(timestamp) ? [timestamp] : [];
-  });
-
-  return candidates.length > 0 ? Math.max(...candidates) : null;
-}
-
 export function writeWeeklyDealsCache(
   kv: KvLike,
   key: string,
   data: QfcDealsApiResponse,
 ): Effect.Effect<void, AppError> {
   const now = Date.now();
-  const eventEnd = getLatestCircularEndTime(data);
-  const freshUntil = eventEnd ?? now + FALLBACK_FRESH_CACHE_MS;
-  const staleUntil = freshUntil + STALE_GRACE_MS;
+  const adEnd = data.sourceMode === "print_fallback" ? data.printCircular?.eventEndDate : undefined;
+
+  // An entry never outlives its ad: ended prices are not deals.
+  const staleUntil = adEnd ? Date.parse(adEnd) : now + SEARCH_DEALS_TTL_MS;
+  const freshUntil = Math.min(now + AD_FRESH_MS, staleUntil);
 
   const entry: WeeklyDealsCacheEntry = {
     version: WEEKLY_DEALS_CACHE_VERSION,
@@ -135,17 +135,37 @@ export function writeWeeklyDealsCache(
   });
 }
 
+/** A separate key: KV allows one write per second per key, and a refresh can finish sooner. */
+function claimWeeklyDealsRefresh(kv: KvLike, key: string): Effect.Effect<boolean, AppError> {
+  const claimKey = `${key}|refreshing`;
+
+  return Effect.tryPromise({
+    try: async () => {
+      if (await kv.get(claimKey)) {
+        return false;
+      }
+
+      await kv.put(claimKey, "1", { expirationTtl: REFRESH_CLAIM_SECONDS });
+
+      return true;
+    },
+    catch: (error) => storageError("Failed to claim the weekly deals refresh.", error),
+  });
+}
+
 export function createWeeklyDealsCache(kv: KvLike | null): WeeklyDealsCache {
   if (!kv) {
     return {
       read: () => Effect.succeed({ kind: "miss" as const }),
       write: () => Effect.void,
+      claimRefresh: () => Effect.succeed(true),
     };
   }
 
   return {
     read: (key) => readWeeklyDealsCache(kv, key),
     write: (key, data) => writeWeeklyDealsCache(kv, key, data),
+    claimRefresh: (key) => claimWeeklyDealsRefresh(kv, key),
   };
 }
 

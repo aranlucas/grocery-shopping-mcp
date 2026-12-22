@@ -126,15 +126,15 @@ describe("storage-backed tools", () => {
 
       const cacheKey = buildWeeklyDealsCacheKey({
         locationId: undefined,
-        limit: 50,
-        pageLimit: 2,
+        limit: 40,
+        pageLimit: 3,
       });
 
       const now = Date.now();
       store.set(
         cacheKey,
         JSON.stringify({
-          version: 1,
+          version: 2,
           createdAt: now,
           freshUntil: now + 60_000,
           staleUntil: now + 120_000,
@@ -166,7 +166,7 @@ describe("storage-backed tools", () => {
       });
 
       expect(result.isError).toBe(false);
-      expect(result.text).toContain("on sale: $2.99");
+      expect(result.text).toContain("related ad: Kroger Whole Milk, Gallon, $2.99");
     });
 
     it("yields no flag (and no error) for a corrupted weekly-deals cache entry", async () => {
@@ -174,8 +174,8 @@ describe("storage-backed tools", () => {
 
       const cacheKey = buildWeeklyDealsCacheKey({
         locationId: undefined,
-        limit: 50,
-        pageLimit: 2,
+        limit: 40,
+        pageLimit: 3,
       });
 
       store.set(cacheKey, "{not-valid-json");
@@ -214,7 +214,7 @@ describe("storage-backed tools", () => {
             checked: false,
           })),
           createdAt: "2026-07-18T00:00:00.000Z",
-          version: 1,
+          version: 2,
         };
 
         return savedList;

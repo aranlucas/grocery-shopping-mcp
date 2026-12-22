@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { KrogerClients } from "../kroger/client.js";
+import type { KrogerClients, WaitUntil } from "../kroger/client.js";
 
 import type { ProductSearchFn } from "../qfc-weekly-deals.js";
 import type { PreferredLocationStore } from "../../utils/shopping-store.js";
@@ -16,6 +16,7 @@ export type WeeklyDealsLoaderDependencies = {
   productClient: KrogerClients["productClient"];
   weeklyDealsCache: WeeklyDealsCache;
   fetchDeals?: typeof getQfcWeeklyDeals;
+  waitUntil?: WaitUntil;
 };
 
 export function createWeeklyDealsLoader(
@@ -27,13 +28,17 @@ export function createWeeklyDealsLoader(
         Effect.map(({ locationId }) => locationId),
       ),
     weeklyDealsCache: dependencies.weeklyDealsCache,
-    fetchLive: async ({ locationId, limit, pageLimit, signal }) => {
+    waitUntil: dependencies.waitUntil,
+    fetchLive: async ({ locationId, limit, pageLimit, adOnly, signal }) => {
       const options: Parameters<typeof getQfcWeeklyDeals>[0] = {
         locationId,
         limit,
         pageLimit,
-        searchProducts: createProductSearch(dependencies.productClient, signal),
       };
+
+      if (!adOnly) {
+        options.searchProducts = createProductSearch(dependencies.productClient, signal);
+      }
 
       if (signal) {
         options.signal = signal;
