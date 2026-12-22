@@ -1,3 +1,4 @@
+import { DEAL_CATEGORIES } from "./utils/deal-category.js";
 import type { McpSchema } from "effect/ai";
 import { Predicate, Result, Schema } from "effect";
 import { mealPlanSchema } from "./domain/meal-plan.js";
@@ -189,6 +190,10 @@ export const appPayloadSchemas = {
     cache: Schema.optional(Schema.Struct({ state: Schema.Literals(["miss", "fresh", "stale"]) })),
     warnings: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
     storeId: Schema.optional(Schema.String),
+    /** The weekly ad these deals are from. Missing when they came from product search. */
+    adId: Schema.optional(Schema.String),
+    /** Set when the deals are limited to one department. */
+    category: Schema.optional(Schema.Literals(DEAL_CATEGORIES)),
   }),
   search_stores: Schema.Struct({ stores: Schema.mutable(Schema.Array(locationSchema)) }),
   get_store: Schema.Struct({ store: locationSchema }),

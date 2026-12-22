@@ -29,8 +29,6 @@ import { buildWeeklyDealsCacheKey } from "@/services/weekly-deals/cache.js";
 
 const CACHE_KEY = buildWeeklyDealsCacheKey({
   locationId: DEFAULT_STORE_ID,
-  limit: 40,
-  pageLimit: 3,
 });
 
 const DEAL_START = "2026-09-09";
@@ -76,7 +74,7 @@ async function seedDeals(
   const now = Date.now();
 
   const entry: WeeklyDealsCacheEntry = {
-    version: 2,
+    version: 3,
     createdAt: now,
     freshUntil: now + 60 * 60 * 1000,
     staleUntil: now + 2 * 60 * 60 * 1000,

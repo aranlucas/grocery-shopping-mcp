@@ -1,23 +1,21 @@
 import { Effect } from "effect";
 import type { QfcDealsApiResponse } from "../services/weekly-deals/schema.js";
-import { WEEKLY_DEALS_FETCH } from "../services/weekly-deals/service.js";
 import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
 
 import { formatWeeklyDealWarnings } from "../services/weekly-deals/format.js";
-import { sortDealsByCategory } from "../utils/deal-category.js";
+import { selectDeals } from "../services/weekly-deals/paging.js";
 import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
 
-const MEAL_PLANNING_DEAL_LIMIT = 10;
+const MEAL_PLANNING_PAGE = { offset: 0, limit: 10 };
 
 /** Optional context: a deal outage must not discard the shopper's pantry context. */
 export function getMealPlanningDeals(
   loadWeeklyDeals: WeeklyDealsLoader,
   storeId?: string,
 ): Effect.Effect<string> {
-  // Share the default get_weekly_deals cache and fetch limits; only the summary is smaller.
   return loadWeeklyDeals({
     storeId,
-    ...WEEKLY_DEALS_FETCH,
+    page: MEAL_PLANNING_PAGE,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   }).pipe(
     Effect.match({
@@ -32,11 +30,11 @@ function formatMealPlanningDeals(
   data: QfcDealsApiResponse,
   cacheState: "miss" | "fresh" | "stale",
 ) {
-  const deals = sortDealsByCategory(data.deals).slice(0, MEAL_PLANNING_DEAL_LIMIT);
+  const { deals, total } = selectDeals(data, MEAL_PLANNING_PAGE);
 
   const parts = [
     `\nWeekly deals (QFC/Kroger): storeId=${data.locationId} | cache=${cacheState}`,
-    `Showing ${deals.length} of ${data.deals.length} offers. Sale items are not in the pantry; confirm exact products and prices with search_products before create_shopping_list.`,
+    `Showing ${deals.length} of ${total} offers. Sale items are not in the pantry; confirm exact products and prices with search_products before create_shopping_list.`,
   ];
 
   for (const warning of formatWeeklyDealWarnings(data.warnings)) {
@@ -67,8 +65,8 @@ function formatMealPlanningDeals(
     parts.push(`- ${fields.filter(Boolean).join(" | ")}`);
   }
 
-  if (data.deals.length > deals.length) {
-    parts.push("Use get_weekly_deals for more offers.");
+  if (total > deals.length) {
+    parts.push("Use get_weekly_deals for more offers; its category input lists one department.");
   }
 
   return parts.join("\n");

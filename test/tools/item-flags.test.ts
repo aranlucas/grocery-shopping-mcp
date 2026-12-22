@@ -42,7 +42,7 @@ function makeCacheEntry(overrides: Partial<WeeklyDealsCacheEntry> = {}): WeeklyD
   const now = Date.now();
 
   return {
-    version: 2,
+    version: 3,
     createdAt: now,
     freshUntil: now + 60_000,
     staleUntil: now + 120_000,
@@ -195,8 +195,6 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 40,
-      pageLimit: 3,
     });
 
     store.set(cacheKey, JSON.stringify(makeCacheEntry({ data: makeDealsResponse({ deals }) })));
@@ -221,8 +219,6 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 40,
-      pageLimit: 3,
     });
 
     store.set(
@@ -252,8 +248,6 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 40,
-      pageLimit: 3,
     });
 
     store.set(
@@ -271,8 +265,6 @@ describe("getDealsForFlags", () => {
 
     const cacheKey = buildWeeklyDealsCacheKey({
       locationId: "70500847",
-      limit: 40,
-      pageLimit: 3,
     });
 
     store.set(cacheKey, "{not-valid-json");

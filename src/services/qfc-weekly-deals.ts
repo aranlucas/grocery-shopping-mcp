@@ -36,7 +36,6 @@ type CircularsParams = {
 type SearchDealsParams = {
   locationId: string;
   searchProducts: ProductSearchFn;
-  limit?: number;
 };
 
 type SearchDealsResult = {
@@ -68,25 +67,32 @@ type PrintAdOfferParams = {
 
 type IdentifiedDeal = { id: string };
 
-type NormalizePrintDealsParams = {
+type PrintAdOutlineParams = {
   printCircular: Circular;
   locationId: string;
-  pageLimit?: number;
-  limit?: number;
   signal?: AbortSignal;
 };
 
-/** Enrichment lookups that failed out of those attempted. */
-type EnrichmentTally = { failed: number; total: number };
+/** Offer lookups that failed out of those attempted. */
+type OfferReadTally = { failed: number; total: number };
 
-type PrintDealsResult = {
+type PrintAdOutline = {
   deals: NormalizedWeeklyDeal[];
   pageCount: number;
   failedPageCount: number;
-  offerDetails: EnrichmentTally;
+  /** Pages past MAX_AD_PAGES, which are never read. */
+  omittedPageCount: number;
 };
 
-type EnrichedOffer = { deal: NormalizedWeeklyDeal; outcome: "enriched" | "failed" | "skipped" };
+type OfferPricesParams = {
+  data: Pick<QfcDealsApiResponse, "deals" | "locationId" | "printCircular">;
+  offers: NormalizedWeeklyDeal[];
+  signal?: AbortSignal;
+};
+
+type OfferPrices = { deals: NormalizedWeeklyDeal[]; tally: OfferReadTally };
+
+type OfferRead = { deal: NormalizedWeeklyDeal; failed: boolean };
 
 export type {
   NormalizedWeeklyDeal,
@@ -105,11 +111,25 @@ const DACS_PUBLIC_API_KEY = "bqwwosbzrzcvffztxzyczieljzsahmkp";
 
 const DEFAULT_QFC_LOCATION_ID = "70500847";
 
-/** Offer-detail lookups in flight at once; a refresh makes one per deal. */
-const ENRICHMENT_CONCURRENCY = 10;
+/**
+ * A Workers Free invocation may make 50 external requests, including those made in
+ * `waitUntil`. This leaves room for the signing keys.
+ */
+export const MAX_AD_REQUESTS = 45;
 
-/** A refresh missing more than this share of its enrichment lookups is degraded, so it is not cached. */
-const MAX_ENRICHMENT_FAILURE_RATIO = 0.2;
+/** Pages read per ad, so that a very long one still leaves requests for prices. */
+const MAX_AD_PAGES = 24;
+
+/** Offer lookups in flight at once. */
+const OFFER_CONCURRENCY = 10;
+
+/** An ad read missing more than this share of its offer lookups is degraded, so it is not cached. */
+const MAX_OFFER_FAILURE_RATIO = 0.2;
+
+const SEARCH_DEALS_LIMIT = 50;
+
+/** Shown for an offer whose price could not be read. */
+const PRICE_IN_AD = "See print ad";
 
 /**
  * Callback for searching Kroger products via the authenticated Product API.
@@ -124,8 +144,12 @@ export type ProductSearchFn = (
 export interface QfcWeeklyDealsOptions {
   locationId?: string;
   divisionCode?: string;
-  limit?: number;
-  pageLimit?: number;
+
+  /** Orders the ad's offers; prices are read from the front until the request budget is spent. */
+  prioritize?: (deals: NormalizedWeeklyDeal[]) => NormalizedWeeklyDeal[];
+
+  /** An earlier read of the ad. Its prices are kept until they are read again. */
+  known?: QfcDealsApiResponse;
 
   /** Finds sale items when the ad itself cannot be read. Never used to price ad offers. */
   searchProducts?: ProductSearchFn;
@@ -168,15 +192,8 @@ function safeErrorMessage(cause: unknown): string {
   return String(cause);
 }
 
-/** Enrich in input order through the shared catalog workload helper, with a bounded fan-out. */
-function mapEnrichment<T, R>(items: readonly T[], enrich: (item: T) => Promise<R>): Promise<R[]> {
-  return Effect.runPromise(
-    mapCatalogRequests(items, (item) => Effect.promise(() => enrich(item)), ENRICHMENT_CONCURRENCY),
-  );
-}
-
-function enrichmentDegraded({ failed, total }: EnrichmentTally): boolean {
-  return total > 0 && failed / total > MAX_ENRICHMENT_FAILURE_RATIO;
+function offersDegraded({ failed, total }: OfferReadTally): boolean {
+  return total > 0 && failed / total > MAX_OFFER_FAILURE_RATIO;
 }
 
 function normalizedResult(
@@ -338,16 +355,6 @@ function normalizeProductAsDeal(product: DealProduct): NormalizedWeeklyDeal {
 }
 
 async function fetchDealsBySearchApi(params: SearchDealsParams): Promise<SearchDealsResult> {
-  const limit = Math.max(
-    1,
-    Math.min(
-      params.limit !== undefined && params.limit !== 0 && !Number.isNaN(params.limit)
-        ? params.limit
-        : 50,
-      200,
-    ),
-  );
-
   const searchPromises = DEAL_SEARCH_TERMS.map((term) =>
     Promise.resolve()
       .then(() => params.searchProducts(term, params.locationId, PRODUCTS_PER_TERM))
@@ -405,7 +412,7 @@ async function fetchDealsBySearchApi(params: SearchDealsParams): Promise<SearchD
     return true;
   });
 
-  const deals = unique.slice(0, limit).map(normalizeProductAsDeal);
+  const deals = unique.slice(0, SEARCH_DEALS_LIMIT).map(normalizeProductAsDeal);
 
   return {
     deals,
@@ -551,7 +558,8 @@ function applyDacsOfferDetails(
   return {
     ...deal,
     details: details.length > 0 ? details.join(" • ") : deal.details,
-    price: pricingText?.length ? pricingText : deal.price,
+    price: pricingText ?? PRICE_IN_AD,
+    readAt: Date.now(),
     validFrom: offer.startDate?.length ? offer.startDate : deal.validFrom,
     validTill: offer.endDate?.length ? offer.endDate : deal.validTill,
     imageUrl: offer.imageURL?.length ? offer.imageURL : deal.imageUrl,
@@ -575,7 +583,8 @@ function dedupeDealsById<T extends IdentifiedDeal>(deals: T[]): T[] {
   return unique;
 }
 
-async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<PrintDealsResult> {
+/** Every offer in the ad. The pages name the offers; their prices are separate requests. */
+async function readPrintAdOutline(params: PrintAdOutlineParams): Promise<PrintAdOutline> {
   const listing = await fetchPrintAdListing({
     eventId: params.printCircular.eventId,
     locationId: params.locationId,
@@ -583,28 +592,7 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
   });
 
   const pages = listing.pages ?? [];
-
-  const pageLimit = Math.max(
-    1,
-    Math.min(
-      params.pageLimit !== undefined && params.pageLimit !== 0 && !Number.isNaN(params.pageLimit)
-        ? params.pageLimit
-        : 2,
-      10,
-    ),
-  );
-
-  const limit = Math.max(
-    1,
-    Math.min(
-      params.limit !== undefined && params.limit !== 0 && !Number.isNaN(params.limit)
-        ? params.limit
-        : 50,
-      200,
-    ),
-  );
-
-  const selectedPages = pages.slice(0, pageLimit);
+  const selectedPages = pages.slice(0, MAX_AD_PAGES);
 
   const pageResponses = await Promise.all(
     selectedPages.map(async (page) => {
@@ -637,56 +625,96 @@ async function normalizePrintDeals(params: NormalizePrintDealsParams): Promise<P
 
   const parsedOffers = pageResponses.flatMap((page) => page.offers);
 
-  const selectedOffers = dedupeDealsById(parsedOffers).slice(0, limit);
-
-  const offers = await mapEnrichment(selectedOffers, async (parsed): Promise<EnrichedOffer> => {
-    const deal: NormalizedWeeklyDeal = {
-      id: parsed.id,
-      title: parsed.title,
-      details: parsed.details,
-      price: "See print ad",
-      validFrom: params.printCircular.eventStartDate,
-      validTill: params.printCircular.eventEndDate,
-      imageUrl: parsed.imageUrl,
-      source: "print",
-    };
-
-    if (!parsed.offerVersionProductGroupId) {
-      return { deal, outcome: "skipped" };
-    }
-
-    try {
-      const offer = await fetchPrintAdOfferDetails({
-        eventId: params.printCircular.eventId,
-        offerVersionProductGroupId: parsed.offerVersionProductGroupId,
-        locationId: params.locationId,
-        signal: params.signal,
-      });
-
-      return { deal: applyDacsOfferDetails(deal, offer), outcome: "enriched" };
-    } catch {
-      // Offer details are enrichment: keep the page-level deal, but count the
-      // failure so a mostly unenriched refresh is not cached as complete.
-      return { deal, outcome: "failed" };
-    }
-  });
-
   // A running ad always has offers. Reading none must not replace a cached ad.
-  if (offers.length === 0) {
+  if (parsedOffers.length === 0) {
     throw new Error(
       `The print ad returned no readable offers (${failedPageCount}/${selectedPages.length} pages failed).`,
     );
   }
 
+  const deals = dedupeDealsById(parsedOffers).map((parsed): NormalizedWeeklyDeal => ({
+    id: parsed.id,
+    title: parsed.title,
+    details: parsed.details,
+    price: parsed.offerVersionProductGroupId ? undefined : PRICE_IN_AD,
+    offerGroupId: parsed.offerVersionProductGroupId,
+    validFrom: params.printCircular.eventStartDate,
+    validTill: params.printCircular.eventEndDate,
+    imageUrl: parsed.imageUrl,
+    source: "print",
+  }));
+
   return {
-    deals: offers.map((offer) => offer.deal),
+    deals,
     pageCount: selectedPages.length,
     failedPageCount,
-    offerDetails: {
-      failed: offers.filter((offer) => offer.outcome === "failed").length,
-      total: offers.filter((offer) => offer.outcome !== "skipped").length,
-    },
+    omittedPageCount: pages.length - selectedPages.length,
   };
+}
+
+/** Reads the prices of `offers` and returns all of the ad's deals with them filled in. */
+export async function readOfferPrices({
+  data,
+  offers,
+  signal,
+}: OfferPricesParams): Promise<OfferPrices> {
+  const eventId = data.printCircular?.eventId;
+  const readable = eventId ? offers.slice(0, MAX_AD_REQUESTS) : [];
+
+  const readOffer = async (deal: NormalizedWeeklyDeal): Promise<OfferRead> => {
+    try {
+      const offer = await fetchPrintAdOfferDetails({
+        eventId: eventId ?? "",
+        offerVersionProductGroupId: deal.offerGroupId ?? "",
+        locationId: data.locationId,
+        signal,
+      });
+
+      return { deal: applyDacsOfferDetails(deal, offer), failed: false };
+    } catch {
+      // Without `readAt` the offer is tried again; a price read earlier in this ad still stands.
+      return { deal: { ...deal, price: deal.price ?? PRICE_IN_AD }, failed: true };
+    }
+  };
+
+  const reads = await Effect.runPromise(
+    mapCatalogRequests(
+      readable,
+      (deal) => Effect.promise(() => readOffer(deal)),
+      OFFER_CONCURRENCY,
+    ),
+  );
+
+  const readById = new Map(reads.map(({ deal }) => [deal.id, deal]));
+
+  return {
+    deals: data.deals.map((deal) => readById.get(deal.id) ?? deal),
+    tally: { failed: reads.filter((read) => read.failed).length, total: reads.length },
+  };
+}
+
+/** Keeps the prices already read from this ad for offers that have not changed. */
+function withKnownPrices(
+  deals: NormalizedWeeklyDeal[],
+  printCircular: Circular,
+  known: QfcDealsApiResponse | undefined,
+): NormalizedWeeklyDeal[] {
+  if (known?.printCircular?.eventId !== printCircular.eventId) {
+    return deals;
+  }
+
+  const knownById = new Map(known.deals.map((deal) => [deal.id, deal]));
+
+  return deals.map((deal) => {
+    const earlier = knownById.get(deal.id);
+
+    const unchanged =
+      earlier?.readAt !== undefined &&
+      earlier.offerGroupId === deal.offerGroupId &&
+      earlier.title === deal.title;
+
+    return unchanged ? earlier : deal;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -724,28 +752,41 @@ export async function getQfcWeeklyDeals(
   // Primary: print-ad parsing via DACS (no auth required)
   if (printCircular) {
     try {
-      const { deals, pageCount, failedPageCount, offerDetails } = await normalizePrintDeals({
+      const outline = await readPrintAdOutline({
         printCircular,
         locationId,
-        pageLimit: options.pageLimit,
-        limit: options.limit,
         signal: options.signal,
       });
 
-      if (failedPageCount > 0) {
+      const { pageCount, failedPageCount, omittedPageCount } = outline;
+      const listed = withKnownPrices(outline.deals, printCircular, options.known);
+
+      // Ordered before filtering: a page's offset also counts offers without a price to read.
+      const readable = (options.prioritize?.(listed) ?? listed).filter(
+        (deal) => deal.offerGroupId !== undefined,
+      );
+
+      // The circular, the listing and the pages have used part of the budget.
+      const { deals, tally } = await readOfferPrices({
+        data: { deals: listed, locationId, printCircular },
+        offers: readable.slice(0, MAX_AD_REQUESTS - 2 - pageCount),
+        signal: options.signal,
+      });
+
+      if (failedPageCount + omittedPageCount > 0) {
         warnings.push(
           weeklyDealWarning("print_ad_partial", {
-            failedPages: failedPageCount,
-            totalPages: pageCount,
+            failedPages: failedPageCount + omittedPageCount,
+            totalPages: pageCount + omittedPageCount,
           }),
         );
       }
 
-      if (offerDetails.failed > 0) {
+      if (tally.failed > 0) {
         warnings.push(
           weeklyDealWarning("print_ad_offers_partial", {
-            failedOffers: offerDetails.failed,
-            totalOffers: offerDetails.total,
+            failedOffers: tally.failed,
+            totalOffers: tally.total,
           }),
         );
       }
@@ -754,7 +795,7 @@ export async function getQfcWeeklyDeals(
         pageCount,
       };
 
-      if (failedPageCount > 0 || enrichmentDegraded(offerDetails)) {
+      if (failedPageCount > 0 || offersDegraded(tally)) {
         meta.degraded = true;
       }
 
@@ -783,7 +824,6 @@ export async function getQfcWeeklyDeals(
       const { deals, termCount, failedTermCount, failures } = await fetchDealsBySearchApi({
         locationId,
         searchProducts: options.searchProducts,
-        limit: options.limit,
       });
 
       if (failedTermCount > 0) {

@@ -68,3 +68,15 @@ test("blocks retry after an ambiguous cart write until the shopper confirms it i
   await screen.getByRole("button", "Not in cart? Add again").tap();
   await expect(screen.getByRole("button", "Added to cart")).toBeVisible();
 });
+
+test("adds the next page of the weekly ad below the deals already shown", async ({
+  app,
+  screen,
+}) => {
+  await app.open("/preview.html");
+  await screen.getByRole("combobox", "Preview view").selectOption({ value: "deals" });
+  await screen.getByRole("button", "Show more deals").tap();
+  await expect(screen.getByRole("heading", "Paper Towels")).toBeVisible();
+  await expect(screen.getByRole("heading", "Fresh Strawberries")).toBeVisible();
+  await expect(screen.getByRole("button", "Show more deals")).toHaveCount(0);
+});

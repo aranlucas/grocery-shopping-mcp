@@ -2,38 +2,31 @@ import { Cause, Effect, Result } from "effect";
 
 import type { AppError } from "../../errors.js";
 import type { WaitUntil } from "../kroger/client.js";
-import type { QfcDealsApiResponse } from "./schema.js";
-import type { WeeklyDealsCache, WeeklyDealsCacheParams } from "./cache.js";
+import type { QfcWeeklyDealsOptions, readOfferPrices } from "../qfc-weekly-deals.js";
+import type { NormalizedWeeklyDeal, QfcDealsApiResponse, WeeklyDealsCacheEntry } from "./schema.js";
+import type { CacheReadResult, WeeklyDealsCache, WeeklyDealsCacheParams } from "./cache.js";
+import type { DealsPage } from "./paging.js";
 
 import { isAppError, networkError, notFoundError } from "../../errors.js";
 import { addWeeklyDealsWarning as addWarning, buildWeeklyDealsCacheKey } from "./cache.js";
-import { withCurrentDeals } from "./current-deals.js";
+import { currentDealFilter } from "./current-deals.js";
+import { isUnpriced, isUnread, readingOrder, selectDeals } from "./paging.js";
 import { weeklyDealWarning } from "./schema.js";
 
-/**
- * Fetch limits form the cache identity shared by browsing, meal planning and item flags.
- * A Workers Free invocation may make 50 external requests. The ad takes one for the
- * circular, one for its listing, one per page and one per offer: at most 45 here,
- * which leaves room for the signing keys.
- */
-export const WEEKLY_DEALS_FETCH = { limit: 40, pageLimit: 3 } as const;
-
 /** Work passed to `waitUntil` is cancelled 30 seconds after the response. */
-const BACKGROUND_REFRESH_TIMEOUT_MS = 25_000;
+const BACKGROUND_READ_TIMEOUT_MS = 25_000;
 
-type FetchLiveParams = {
+type FetchLiveParams = Pick<QfcWeeklyDealsOptions, "known" | "prioritize" | "signal"> & {
   locationId: string;
-  limit: number;
-  pageLimit: number;
   /** Fail instead of falling back to product searches when the ad cannot be read. */
   adOnly?: boolean;
-  signal?: AbortSignal;
 };
 
 export type WeeklyDealsServiceDependencies = {
   resolveLocationId: (storeId: string | undefined) => Effect.Effect<string, AppError>;
   weeklyDealsCache: WeeklyDealsCache;
   fetchLive: (params: FetchLiveParams) => Promise<QfcDealsApiResponse>;
+  readPrices: typeof readOfferPrices;
   waitUntil?: WaitUntil;
 };
 
@@ -44,27 +37,31 @@ export type LoadedWeeklyDeals = {
 
 export type WeeklyDealsLoadParams = {
   storeId?: string;
-  limit: number;
-  pageLimit: number;
+  /** The deals the caller will show. Their prices are read before the answer. */
+  page: DealsPage;
   signal?: AbortSignal;
 };
+
+type CachedDeals = Exclude<CacheReadResult, { kind: "miss" }>;
+
+type BackgroundReadParams = { locationId: string; page: DealsPage };
+
+type CachedLoadParams = BackgroundReadParams & { signal?: AbortSignal };
 
 export type WeeklyDealsLoader = (
   params: WeeklyDealsLoadParams,
 ) => Effect.Effect<LoadedWeeklyDeals, AppError>;
 
-function fetchLiveDeals(
-  deps: WeeklyDealsServiceDependencies,
-  params: FetchLiveParams,
-): Effect.Effect<QfcDealsApiResponse, AppError> {
+/** Runs a Promise-based ad read, whose errors may not be typed. */
+function tryAdRead<T>(read: () => Promise<T>, signal?: AbortSignal): Effect.Effect<T, AppError> {
   return Effect.tryPromise({
     try: async () => {
-      const liveData = await deps.fetchLive(params);
+      const result = await read();
 
       // A timed-out source must not be cached as a successful empty response.
-      params.signal?.throwIfAborted();
+      signal?.throwIfAborted();
 
-      return liveData;
+      return result;
     },
     catch: (error): AppError =>
       isAppError(error)
@@ -76,25 +73,92 @@ function fetchLiveDeals(
   });
 }
 
+function fetchLiveDeals(
+  deps: WeeklyDealsServiceDependencies,
+  params: FetchLiveParams,
+): Effect.Effect<QfcDealsApiResponse, AppError> {
+  return tryAdRead(() => deps.fetchLive(params), params.signal);
+}
+
 /**
- * Replaces a stale entry after the response is sent. It has its own deadline
- * because the request's signal may abort as soon as the client has its answer,
- * and it reads only the ad, so a failure keeps the running ad's real prices.
+ * Reads the prices of `offers` and saves the result. Failed reads are saved too, so
+ * the next call does not wait for them again. Background work retries them.
+ * With concurrent calls the last write wins. Missing prices are read on demand.
  */
-function refreshInBackground(
+function readMorePrices(
   deps: WeeklyDealsServiceDependencies,
   cacheKey: string,
-  params: Pick<FetchLiveParams, "locationId" | "limit" | "pageLimit">,
+  entry: WeeklyDealsCacheEntry,
+  offers: NormalizedWeeklyDeal[],
+  signal?: AbortSignal,
+): Effect.Effect<QfcDealsApiResponse, AppError> {
+  return Effect.gen(function* () {
+    const { deals, tally } = yield* tryAdRead(
+      () => deps.readPrices({ data: entry.data, offers, signal }),
+      signal,
+    );
+
+    const data = {
+      ...entry.data,
+      deals,
+      // These counted the unread offers of an earlier read.
+      warnings: entry.data.warnings.filter(({ code }) => code !== "print_ad_offers_partial"),
+    };
+
+    if (tally.total > 0) {
+      yield* deps.weeklyDealsCache
+        .write(cacheKey, data, entry)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => console.warn("Weekly deal prices were not cached:", error)),
+          ),
+        );
+    }
+
+    return tally.failed > 0
+      ? addWarning(
+          data,
+          weeklyDealWarning("print_ad_offers_partial", {
+            failedOffers: tally.failed,
+            totalOffers: tally.total,
+          }),
+        )
+      : data;
+  });
+}
+
+/**
+ * Reads the ad after the response is sent: all of it again when the entry is
+ * stale, otherwise the prices still missing. It has its own deadline because the
+ * request's signal may abort as soon as the client has its answer, and it never
+ * searches products, so a failure keeps the running ad's real prices.
+ */
+function readInBackground(
+  deps: WeeklyDealsServiceDependencies,
+  cacheKey: string,
+  { kind, entry }: CachedDeals,
+  { locationId, page }: BackgroundReadParams,
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     if (!(yield* deps.weeklyDealsCache.claimRefresh(cacheKey))) {
       return;
     }
 
+    const signal = AbortSignal.timeout(BACKGROUND_READ_TIMEOUT_MS);
+
+    if (kind === "fresh") {
+      const unread = readingOrder(entry.data.deals, page).filter(isUnread);
+      yield* readMorePrices(deps, cacheKey, entry, unread, signal);
+
+      return;
+    }
+
     const liveData = yield* fetchLiveDeals(deps, {
-      ...params,
+      locationId,
+      known: entry.data,
+      prioritize: (deals) => readingOrder(deals, page),
       adOnly: true,
-      signal: AbortSignal.timeout(BACKGROUND_REFRESH_TIMEOUT_MS),
+      signal,
     });
 
     if (liveData.meta?.degraded !== true) {
@@ -102,11 +166,47 @@ function refreshInBackground(
     }
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.sync(() =>
-        console.warn("Weekly deals background refresh failed:", Cause.squash(cause)),
-      ),
+      Effect.sync(() => console.warn("Weekly deals background read failed:", Cause.squash(cause))),
     ),
   );
+}
+
+/**
+ * Answers from a cached ad that is still running. One invocation has requests for
+ * either the page's missing prices or background work, so it never does both.
+ */
+function loadCachedDeals(
+  deps: WeeklyDealsServiceDependencies,
+  cacheKey: string,
+  cached: CachedDeals,
+  { locationId, page, signal }: CachedLoadParams,
+): Effect.Effect<LoadedWeeklyDeals, AppError> {
+  return Effect.gen(function* () {
+    const { kind, entry } = cached;
+
+    if (selectDeals(entry.data, page).needsPrices) {
+      const unpriced = readingOrder(entry.data.deals, page).filter(isUnpriced);
+      const data = yield* readMorePrices(deps, cacheKey, entry, unpriced, signal);
+
+      return { data: addWarning(data, weeklyDealWarning("cache_served")), cacheState: kind };
+    }
+
+    if (kind === "stale" || entry.data.deals.some(isUnread)) {
+      const read = Effect.runPromise(
+        readInBackground(deps, cacheKey, cached, { locationId, page }),
+      );
+
+      deps.waitUntil?.(read);
+    }
+
+    return {
+      data: addWarning(
+        entry.data,
+        weeklyDealWarning(kind === "stale" ? "cache_refreshing" : "cache_served"),
+      ),
+      cacheState: kind,
+    };
+  });
 }
 
 /**
@@ -116,7 +216,7 @@ function refreshInBackground(
  */
 export function loadWeeklyDeals(
   deps: WeeklyDealsServiceDependencies,
-  { storeId, limit, pageLimit, signal }: WeeklyDealsLoadParams,
+  { storeId, page, signal }: WeeklyDealsLoadParams,
 ): Effect.Effect<LoadedWeeklyDeals, AppError> {
   return Effect.gen(function* (): Effect.fn.Return<LoadedWeeklyDeals, AppError> {
     const locationId = yield* deps
@@ -131,32 +231,22 @@ export function loadWeeklyDeals(
         ),
       );
 
-    const cacheKey = buildWeeklyDealsCacheKey({ locationId, limit, pageLimit });
+    const cacheKey = buildWeeklyDealsCacheKey({ locationId });
     const cacheResult = yield* Effect.result(deps.weeklyDealsCache.read(cacheKey));
 
     if (Result.isSuccess(cacheResult) && cacheResult.success.kind !== "miss") {
-      const { kind, entry } = cacheResult.success;
-
-      if (kind === "fresh") {
-        return {
-          data: addWarning(entry.data, weeklyDealWarning("cache_served")),
-          cacheState: kind,
-        };
-      }
-
-      const refresh = Effect.runPromise(
-        refreshInBackground(deps, cacheKey, { locationId, limit, pageLimit }),
-      );
-
-      deps.waitUntil?.(refresh);
-
-      return {
-        data: addWarning(entry.data, weeklyDealWarning("cache_refreshing")),
-        cacheState: kind,
-      };
+      return yield* loadCachedDeals(deps, cacheKey, cacheResult.success, {
+        locationId,
+        page,
+        signal,
+      });
     }
 
-    const liveData = yield* fetchLiveDeals(deps, { locationId, limit, pageLimit, signal });
+    const liveData = yield* fetchLiveDeals(deps, {
+      locationId,
+      prioritize: (deals) => readingOrder(deals, page),
+      signal,
+    });
 
     if (liveData.meta?.degraded === true) {
       return {
@@ -186,7 +276,7 @@ export function loadWeeklyDeals(
         : liveData,
       cacheState: "miss",
     };
-  }).pipe(Effect.map((loaded) => ({ ...loaded, data: withCurrentDeals(loaded.data) })));
+  });
 }
 
 /**
@@ -198,7 +288,15 @@ export function getCachedWeeklyDealsForFlags(
   params: WeeklyDealsCacheParams,
 ): Effect.Effect<QfcDealsApiResponse | null> {
   return weeklyDealsCache.read(buildWeeklyDealsCacheKey(params)).pipe(
-    Effect.map((result) => (result.kind === "miss" ? null : withCurrentDeals(result.entry.data))),
+    Effect.map((result) => {
+      if (result.kind === "miss") {
+        return null;
+      }
+
+      const { data } = result.entry;
+
+      return { ...data, deals: data.deals.filter(currentDealFilter(data)) };
+    }),
     Effect.orElseSucceed(() => null),
   );
 }

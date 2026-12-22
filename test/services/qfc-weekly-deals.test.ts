@@ -6,6 +6,7 @@ import type { ProductSearchFn } from "@/services/qfc-weekly-deals.js";
 
 import { authError } from "@/errors.js";
 import { getQfcWeeklyDeals } from "@/services/qfc-weekly-deals.js";
+import { readingOrder, selectDeals } from "@/services/weekly-deals/paging.js";
 
 type ProductOptions = {
   productId?: string;
@@ -188,8 +189,15 @@ function setupFailedPrintAdFetchForSearchFallback() {
 
 type OfferDetailsFetch = (offerId: number) => Promise<Response>;
 
-/** Offers "Deal 1".."Deal N" on one print-ad page; with `fetchOfferDetails`, each has DACS details. */
-function setupPrintAdWithOffers(count: number, fetchOfferDetails?: OfferDetailsFetch) {
+/**
+ * Offers "Deal 1".."Deal N" on one print-ad page; with `fetchOfferDetails`, each has DACS
+ * details, except the first `withoutDetails`.
+ */
+function setupPrintAdWithOffers(
+  count: number,
+  fetchOfferDetails?: OfferDetailsFetch,
+  withoutDetails = 0,
+) {
   const contents = Array.from({ length: count }, (_, index) => ({
     contentType: "Offer",
     mapConfig: makeMapConfig(
@@ -197,7 +205,7 @@ function setupPrintAdWithOffers(count: number, fetchOfferDetails?: OfferDetailsF
       `Deal ${index + 1}`,
       null,
       null,
-      fetchOfferDetails ? index + 1 : undefined,
+      fetchOfferDetails && index >= withoutDetails ? index + 1 : undefined,
     ),
   }));
 
@@ -397,17 +405,6 @@ describe("getQfcWeeklyDeals", () => {
       expect(strawberry.source).toBe("print");
     });
 
-    it("respects the limit parameter", async () => {
-      setupPrintAdFetch();
-
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        limit: 1,
-      });
-
-      expect(result.deals).toHaveLength(1);
-    });
-
     it("deduplicates offers with the same id across pages", async () => {
       // Return the same offer on both pages
       fetchMock.mockImplementation((input: string | Request | URL) => {
@@ -445,56 +442,10 @@ describe("getQfcWeeklyDeals", () => {
         return Promise.reject(new Error(`Unmocked URL: ${url}`));
       });
 
-      const result = await getQfcWeeklyDeals({
-        locationId: "70500847",
-        pageLimit: 2,
-      });
+      const result = await getQfcWeeklyDeals({ locationId: "70500847" });
 
       expect(result.deals.filter((d) => d.id === "101")).toHaveLength(1);
     });
-
-    it.each([0, Number.NaN])(
-      "keeps empty location and %s count options on their defaults",
-      async (count) => {
-        fetchMock.mockImplementation((input: string | Request | URL) => {
-          const url = urlOf(input);
-
-          if (url.includes("digitalads/v1/circulars")) {
-            return Promise.resolve(mockOkResponse(MOCK_CIRCULARS_RESPONSE));
-          }
-
-          if (url.includes("/api/dacs/evt-print-1?")) {
-            return Promise.resolve(
-              mockOkResponse({
-                ...MOCK_LISTING_RESPONSE,
-                pages: [...MOCK_LISTING_RESPONSE.pages, { eventPageId: "page-2", page: "2" }],
-              }),
-            );
-          }
-
-          if (url.includes("/pages/page-1")) {
-            return Promise.resolve(mockOkResponse(MOCK_PAGE_RESPONSE));
-          }
-
-          if (url.includes("/pages/page-2")) {
-            return Promise.resolve(
-              mockOkResponse({
-                eventPageId: "page-2",
-                contents: [
-                  { contentType: "Offer", mapConfig: makeMapConfig(104, "Oranges", "1 lb") },
-                ],
-              }),
-            );
-          }
-
-          return Promise.reject(new Error(`Unmocked URL: ${url}`));
-        });
-        const result = await getQfcWeeklyDeals({ locationId: "", pageLimit: count, limit: count });
-        expect(result.locationId).toBe("70500847");
-        expect(result.deals).toHaveLength(3);
-        expect(result.deals.map((deal) => deal.title)).toContain("Oranges");
-      },
-    );
 
     it("uses default location when none provided", async () => {
       setupPrintAdFetch();
@@ -502,6 +453,7 @@ describe("getQfcWeeklyDeals", () => {
       const result = await getQfcWeeklyDeals();
 
       expect(result.locationId).toBe("70500847");
+      expect((await getQfcWeeklyDeals({ locationId: "" })).locationId).toBe("70500847");
     });
   });
 
@@ -581,7 +533,84 @@ describe("getQfcWeeklyDeals", () => {
     );
   });
 
-  describe("print-deal enrichment", () => {
+  describe("reading offer prices", () => {
+    it("lists every offer but stops at the request limit of one invocation", async () => {
+      setupPrintAdWithOffers(60, async () => mockOkResponse({ pricingText: "$1.00" }));
+
+      const result = await getQfcWeeklyDeals({
+        locationId: "70500847",
+        prioritize: (deals) => deals.toReversed(),
+      });
+
+      expect(result.deals).toHaveLength(60);
+      // Workers Free allows 50 external requests; a few stay free for the signing keys.
+      expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(45);
+      expect(result.deals.at(-1)?.price).toBe("$1.00");
+      expect(result.deals[0].price).toBeUndefined();
+    });
+
+    it("keeps prices read earlier from the same ad and reads the missing ones", async () => {
+      setupPrintAdWithOffers(60, async () => mockOkResponse({ pricingText: "$1.00" }));
+      const known = await getQfcWeeklyDeals({ locationId: "70500847" });
+
+      const refreshed = await getQfcWeeklyDeals({
+        locationId: "70500847",
+        known,
+        prioritize: (deals) => deals.filter((deal) => deal.readAt === undefined),
+      });
+
+      expect(refreshed.deals.every((deal) => deal.price === "$1.00")).toBe(true);
+    });
+
+    it("reads the requested page when an earlier offer has no price to read", async () => {
+      setupPrintAdWithOffers(60, async () => mockOkResponse({ pricingText: "$1.00" }), 1);
+      const page = { offset: 1, limit: 5 };
+
+      const result = await getQfcWeeklyDeals({
+        locationId: "70500847",
+        prioritize: (deals) => readingOrder(deals, page),
+      });
+
+      expect(selectDeals(result, page).deals).toHaveLength(5);
+    });
+
+    it("says so when an ad has more pages than are read", async () => {
+      setupPrintAdFetch();
+      const respond = fetchMock.getMockImplementation();
+
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = urlOf(input);
+
+        if (url.includes("/api/dacs/evt-print-1?")) {
+          return mockOkResponse({
+            pages: Array.from({ length: 25 }, () => ({ eventPageId: "page-1" })),
+          });
+        }
+
+        return respond?.(input, init) ?? Response.error();
+      });
+
+      const result = await getQfcWeeklyDeals({ locationId: "70500847" });
+
+      expect(result.warnings).toContainEqual({
+        code: "print_ad_partial",
+        details: { failedPages: 1, totalPages: 25 },
+      });
+    });
+
+    it("does not carry prices over to another ad", async () => {
+      setupPrintAdWithOffers(60, async () => mockOkResponse({ pricingText: "$1.00" }));
+      const known = await getQfcWeeklyDeals({ locationId: "70500847" });
+
+      const next = await getQfcWeeklyDeals({
+        locationId: "70500847",
+        known: { ...known, printCircular: { ...MOCK_PRINT_CIRCULAR, eventId: "evt-last-week" } },
+        prioritize: () => [],
+      });
+
+      expect(next.deals.every((deal) => deal.price === undefined)).toBe(true);
+    });
+
     it("keeps at most ten offer-detail requests in flight", async () => {
       const probe = concurrencyProbe();
 

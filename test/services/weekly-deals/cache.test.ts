@@ -35,8 +35,6 @@ describe("createWeeklyDealsCache", () => {
 
     const key = buildWeeklyDealsCacheKey({
       locationId: weeklyDeals.locationId,
-      limit: 50,
-      pageLimit: 2,
     });
 
     const write = await Effect.runPromise(Effect.result(cache.write(key, weeklyDeals)));
