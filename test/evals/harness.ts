@@ -360,18 +360,6 @@ export function installKrogerFetchStub(): KrogerFetchStub {
         return fixtureJwksResponse();
       }
 
-      if (url.href === "https://api.kroger.com/v1/connect/oauth2/token") {
-        return Response.json({
-          access_token: "kroger-access-token",
-          refresh_token: "kroger-refresh-token",
-          expires_in: 1800,
-        });
-      }
-
-      if (url.href === "https://api.kroger.com/v1/identity/profile") {
-        return Response.json({ data: { id: "eval-user" } });
-      }
-
       if (url.hostname === "api.kroger.com" && url.pathname === "/v1/products") {
         const term = url.searchParams.get("filter.term") ?? "";
         const limit = Number(url.searchParams.get("filter.limit") ?? "5");
@@ -444,7 +432,7 @@ export function installKrogerFetchStub(): KrogerFetchStub {
 // ---------------------------------------------------------------------------
 
 function fetchThroughSelf(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  return SELF.fetch(input instanceof Request ? new Request(input, init) : new Request(input, init));
+  return SELF.fetch(new Request(input, init));
 }
 
 /** Synthetic issuer-signed token and server-side Kroger connection for end-to-end tool evals. */
