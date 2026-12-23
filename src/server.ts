@@ -119,7 +119,20 @@ const authorize = Effect.fnUntraced(function* (env: AppEnv, request: Request) {
     return invalidToken(resource, request, INVALID_ACCESS_TOKEN);
   }
 
-  const verified = yield* Effect.result(validateAccessToken(env, resource, authorization.token));
+  // The shared JWKS refresh runs in the first request. A native Promise resumes
+  // each waiter in its own Workers I/O context before the Auth RPC. Each needs
+  // a local deadline too, just beyond the JWKS client's five-second timeout,
+  // or workerd sees no pending I/O and cancels the waiter as hung.
+  const keys = yield* SigningKeys;
+
+  const verification = validateAccessToken(env, resource, authorization.token).pipe(
+    Effect.provideService(SigningKeys, keys),
+    Effect.result,
+  );
+
+  const verified = yield* Effect.promise((signal) =>
+    Effect.runPromise(verification, { signal }),
+  ).pipe(Effect.timeout("6 seconds"));
 
   if (Result.isFailure(verified)) {
     const error = verified.failure;
