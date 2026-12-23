@@ -69,7 +69,6 @@ it("serves concurrent MCP requests while sharing one cold signing-key fetch", as
       ],
       bindings: {
         MCP_RESOURCE_URL: resource,
-        BETTER_AUTH_ISSUER: issuer,
         BETTER_AUTH_JWKS_URL: "https://auth.example/jwks",
       },
       durableObjects: { CART_OPERATIONS: { className: "CartOperations", useSQLite: true } },
