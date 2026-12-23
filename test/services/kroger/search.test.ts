@@ -71,6 +71,42 @@ describe("searchProductsForTerms", () => {
     expect(results[1]).not.toHaveProperty("products");
   });
 
+  it("shares identical Kroger queries within a batch while reporting each item", async () => {
+    const get = vi.fn<SearchGet>(async () => ({
+      data: { data: [{ upc: "0001111041700" }] },
+      response: new Response(null, { status: 200 }),
+    }));
+
+    const input = [
+      { requestId: "a", term: "whole milk" },
+      { requestId: "b", term: "whole  milk" },
+    ];
+
+    const progress: SearchProgress[] = [];
+
+    const batch = searchProductsForTerms(
+      productClient(get),
+      input,
+      { limitPerTerm: 5 },
+      (done, total) =>
+        Effect.sync(() => {
+          progress.push([done, total]);
+        }),
+    );
+
+    expect(await Effect.runPromise(batch)).toEqual([
+      { ...input[0], status: "success", products: [{ upc: "0001111041700" }] },
+      { ...input[1], status: "success", products: [{ upc: "0001111041700" }] },
+    ]);
+    expect(progress).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+    expect(get).toHaveBeenCalledTimes(1);
+    await Effect.runPromise(batch);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it("passes each request's term and preserves completion progress", async () => {
     const get = vi.fn<SearchGet>(async () => ({
       data: { data: [] },

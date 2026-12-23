@@ -269,14 +269,16 @@ export function createKrogerClients(
 
         const text = response.status === 204 ? "" : yield* response.text;
 
-        if (cacheable) {
+        const payload = yield* decodeReply<T>({ status: response.status, text }, operation);
+
+        if (cacheable && kv && text) {
           yield* cache.onResponse({
             request: cacheKey,
             response: new Response(text, { status: response.status }),
           });
         }
 
-        return { status: response.status, text } satisfies KrogerReply;
+        return payload;
       }).pipe(
         Effect.timeout(timeout),
         abortWith(signal),
@@ -297,11 +299,13 @@ export function createKrogerClients(
       const token = yield* krogerBearerToken(getTokenInfo);
       const cached = cacheable ? yield* cache.onRequest({ request: cacheKey }) : null;
 
-      const reply = cached
-        ? { status: cached.status, text: yield* Effect.promise(() => cached.text()) }
-        : yield* live(token);
+      if (!cached) {
+        return yield* live(token);
+      }
 
-      return yield* decodeReply<T>(reply, operation);
+      const text = yield* Effect.promise(() => cached.text());
+
+      return yield* decodeReply<T>({ status: cached.status, text }, operation);
     });
   };
 

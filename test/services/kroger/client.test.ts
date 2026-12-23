@@ -358,6 +358,38 @@ describe("createKrogerClients cache wiring", () => {
     expect(second).toEqual({ upc: "0001111041700" });
   });
 
+  it("allows a fresh lookup after malformed catalog JSON", async () => {
+    const kv = makeCacheMockKv();
+
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response("bad JSON"))
+      .mockResolvedValueOnce(Response.json({ data: { upc: "0001111041700" } }));
+
+    const { productClient } = createKrogerClients(() => validToken(), kv, undefined, undefined, {
+      fetch,
+    });
+
+    await expect(getProductById(productClient)).rejects.toMatchObject({
+      _tag: "InvalidResponseError",
+    });
+    expect(kv.put).not.toHaveBeenCalled();
+    await expect(getProductById(productClient)).resolves.toEqual({
+      data: { upc: "0001111041700" },
+    });
+  });
+
+  it("handles bodyless catalog responses without caching them", async () => {
+    const kv = makeCacheMockKv();
+
+    const { productClient } = createKrogerClients(() => validToken(), kv, undefined, undefined, {
+      fetch: async () => new Response(null, { status: 204 }),
+    });
+
+    await expect(getProductById(productClient)).resolves.toBeUndefined();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
   it("does not cache cartClient requests even when kv is provided", async () => {
     const store = new Map<string, string>();
 
