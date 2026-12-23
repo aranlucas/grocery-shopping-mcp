@@ -1,4 +1,4 @@
-import { Cause, Effect } from "effect";
+import { Cache, Cause, Effect } from "effect";
 /**
  * Kroger product search, shared by the product search tool, the
  * `search_products` MCP App payload, and `shop_for_items`. Those three need the
@@ -92,26 +92,7 @@ export function searchProductsForTerms(
     );
   }
 
-  let completedSearches = 0;
-  const totalSearches = requests.length;
-
-  const search = (request: ProductSearchRequest): Effect.Effect<ProductSearchResult> => {
-    const term = toKrogerTerm(request.term);
-
-    if (term.length < MIN_TERM_CHARS) {
-      return Effect.sync(() => {
-        completedSearches++;
-
-        return {
-          ...request,
-          status: "failed" as const,
-          error: validationError(
-            `"${request.term}" is too short; Kroger needs at least ${MIN_TERM_CHARS} characters. Search by the full product name.`,
-          ),
-        };
-      });
-    }
-
+  const lookup = (term: string) => {
     const queryParams: operations["productGet"]["parameters"]["query"] = {
       "filter.term": term,
       "filter.fulfillment": "ais",
@@ -122,13 +103,37 @@ export function searchProductsForTerms(
       queryParams["filter.locationId"] = params.locationId;
     }
 
-    return productClient
-      .GET(
-        "/v1/products",
-        { params: { query: queryParams } },
-        `search products for "${request.term}"`,
-      )
-      .pipe(
+    return productClient.GET(
+      "/v1/products",
+      { params: { query: queryParams } },
+      `search products for "${term}"`,
+    );
+  };
+
+  return Effect.gen(function* () {
+    // Share only the provider lookup. Each input keeps its identity and progress event.
+    const queries = yield* Cache.make({ capacity: MAX_TEXT_TERMS, lookup });
+    let completedSearches = 0;
+    const totalSearches = requests.length;
+
+    const search = (request: ProductSearchRequest): Effect.Effect<ProductSearchResult> => {
+      const term = toKrogerTerm(request.term);
+
+      if (term.length < MIN_TERM_CHARS) {
+        return Effect.sync(() => {
+          completedSearches++;
+
+          return {
+            ...request,
+            status: "failed" as const,
+            error: validationError(
+              `"${request.term}" is too short; Kroger needs at least ${MIN_TERM_CHARS} characters. Search by the full product name.`,
+            ),
+          };
+        });
+      }
+
+      return Cache.get(queries, term).pipe(
         Effect.match({
           onSuccess: (data): ProductSearchResult => ({
             ...request,
@@ -149,9 +154,10 @@ export function searchProductsForTerms(
           return notifyProgress(onSearchComplete, completedSearches, totalSearches);
         }),
       );
-  };
+    };
 
-  return mapCatalogRequests(requests, search);
+    return yield* mapCatalogRequests(requests, search);
+  });
 }
 
 export function logProductSearchError(term: string, error: AppError) {
