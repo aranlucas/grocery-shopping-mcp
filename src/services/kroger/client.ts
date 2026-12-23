@@ -2,8 +2,7 @@ import { Effect, Result, Schema } from "effect";
 import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
 import type { KvLike } from "../../utils/kv.js";
-import type { operations as CartOperations, paths as CartPaths } from "./cart.js";
-import type { paths as IdentityPaths } from "./identity.js";
+import type { operations as CartOperations } from "./cart.js";
 import type { paths as LocationPaths } from "./location.js";
 import type { paths as ProductPaths } from "./product.js";
 
@@ -145,9 +144,7 @@ export function createKrogerCacheMiddleware(
   };
 }
 
-type SupportedReads = Pick<CartPaths, "/v1/carts/{id}"> &
-  Pick<IdentityPaths, "/v1/identity/profile"> &
-  Pick<LocationPaths, "/v1/locations" | "/v1/locations/{locationId}"> &
+type SupportedReads = Pick<LocationPaths, "/v1/locations" | "/v1/locations/{locationId}"> &
   Pick<ProductPaths, "/v1/products" | "/v1/products/{id}">;
 
 type ReadPath = keyof SupportedReads;
@@ -161,7 +158,7 @@ type AddBody = NonNullable<
   CartOperations["putCarts"]["requestBody"]
 >["content"]["application/json"];
 
-export type KrogerReadOptions<P extends ReadPath> = {
+type KrogerReadOptions<P extends ReadPath> = {
   params: ReadOperation<P>["parameters"];
 };
 
@@ -309,23 +306,21 @@ export function createKrogerClients(
     });
   };
 
-  const read =
-    <Allowed extends ReadPath>(cacheable: boolean) =>
+  const catalogRead =
+    <Allowed extends ReadPath>() =>
     <P extends Allowed>(path: P, args: KrogerReadOptions<NoInfer<P>>, operation: string) =>
-      request<Payload<P>>("GET", path, args, operation, cacheable);
+      request<Payload<P>>("GET", path, args, operation, true);
 
   return {
     cartClient: {
-      GET: read<"/v1/carts/{id}">(false),
       PUT: (
         path: "/v1/cart/add",
         args: Pick<RequestOptions, "body" | "headers">,
         operation: string,
       ) => request<undefined>("PUT", path, args, operation, false),
     },
-    identityClient: { GET: read<"/v1/identity/profile">(false) },
-    locationClient: { GET: read<"/v1/locations" | "/v1/locations/{locationId}">(true) },
-    productClient: { GET: read<"/v1/products" | "/v1/products/{id}">(true) },
+    locationClient: { GET: catalogRead<"/v1/locations" | "/v1/locations/{locationId}">() },
+    productClient: { GET: catalogRead<"/v1/products" | "/v1/products/{id}">() },
   };
 }
 
