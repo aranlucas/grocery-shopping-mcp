@@ -1,4 +1,4 @@
-After making changes, run `pnpm lint` and fix all errors. The full check list is in [README.md](README.md#validate).
+After making changes, run `pnpm lint` and fix all errors. Run `pnpm check` (an alias for `pnpm run ci`) for [full validation](README.md#validate), about 15 seconds with Chromium cached. It generates Worker types, builds views and the Worker, checks lint, formatting and types, and runs Vitest and browser journeys. Fixtures cover Auth and Kroger. Live sign-in and real cart writes are untested.
 
 ## Views
 
