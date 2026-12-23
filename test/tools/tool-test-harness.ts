@@ -111,7 +111,12 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
       await storage.equipment.add(addEquipment);
       await storage.equipment.remove(removeEquipment);
 
-      return { pantry: pantryItems, equipment: equipmentItems };
+      return {
+        pantry: pantryItems,
+        equipment: equipmentItems,
+        unmatchedPantry: [],
+        unmatchedEquipment: [],
+      };
     },
     pantry: {
       add: async (items: PantryItem | PantryItem[]) => {

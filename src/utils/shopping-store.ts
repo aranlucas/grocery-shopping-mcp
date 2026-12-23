@@ -81,7 +81,12 @@ export interface ShoppingStore {
   updateInventory(
     this: void,
     changes: InventoryChanges,
-  ): StoreEffect<{ pantry: PantryItem[]; equipment: EquipmentItem[] }>;
+  ): StoreEffect<{
+    pantry: PantryItem[];
+    equipment: EquipmentItem[];
+    unmatchedPantry: string[];
+    unmatchedEquipment: string[];
+  }>;
   preferredLocation: PreferredLocationStore;
   pantry: PantryStore;
   equipment: EquipmentStore;
