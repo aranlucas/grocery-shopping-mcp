@@ -1,3 +1,4 @@
+import { AUTH_ISSUER } from "@/auth-issuer.js";
 import { env } from "cloudflare:test";
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { authIdentity } from "@/services/better-auth.js";
@@ -47,7 +48,7 @@ export async function fixtureToken(
     sub: subject,
     client_id: "mcp-client",
     scope: "mcp:tools",
-    iss: env.BETTER_AUTH_ISSUER,
+    iss: AUTH_ISSUER,
     aud: env.MCP_RESOURCE_URL,
     iat: Math.floor(Date.now() / 1000),
     exp: Math.floor(Date.now() / 1000) + 3600,
@@ -61,7 +62,7 @@ export async function seedKrogerConnection(
   subject = "auth-user",
   expiresAt = Date.now() + 1_800_000,
 ) {
-  const identity = authIdentity(env.BETTER_AUTH_ISSUER, subject);
+  const identity = authIdentity(AUTH_ISSUER, subject);
   await env.AUTH.fetch("https://auth-stub/seed", {
     method: "POST",
     body: JSON.stringify({

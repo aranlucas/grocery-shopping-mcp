@@ -1,5 +1,6 @@
 import { bindings, defineConfig, exports } from "cf/config";
 
+import { AUTH_ISSUER } from "./src/auth-issuer.ts";
 import * as entrypoint from "./src/index" with { type: "cf-worker" };
 import { compatibilityDate, compatibilityFlags } from "./worker-runtime.ts";
 
@@ -24,8 +25,7 @@ export default defineConfig({
         name: "ai-shopping-mcp",
         id: "7a03710e-48aa-445c-832d-fb14197e064b",
       }),
-      BETTER_AUTH_ISSUER: bindings.text("https://auth.aranlucas.workers.dev/api/auth"),
-      BETTER_AUTH_JWKS_URL: bindings.text("https://auth.aranlucas.workers.dev/api/auth/jwks"),
+      BETTER_AUTH_JWKS_URL: bindings.text(`${AUTH_ISSUER}/jwks`),
       AUTH: bindings.worker({ worker: "auth", exportName: "KrogerTokens" }),
       MCP_ALLOWED_ORIGINS: bindings.text("[]"),
       USER_DATA_KV: bindings.kv({

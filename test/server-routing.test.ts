@@ -1,3 +1,4 @@
+import { AUTH_ISSUER } from "@/auth-issuer.js";
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { app } from "@/server.js";
@@ -124,7 +125,7 @@ describe("Worker HTTP routing", () => {
         const metadata = await app.request(metadataPaths[0], undefined, bindings);
         expect(await metadata.json()).toMatchObject({
           resource: bindings.MCP_RESOURCE_URL,
-          authorization_servers: [bindings.BETTER_AUTH_ISSUER],
+          authorization_servers: [AUTH_ISSUER],
         });
 
         const preflight = await app.request(

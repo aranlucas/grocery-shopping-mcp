@@ -1,3 +1,4 @@
+import { AUTH_ISSUER } from "@/auth-issuer.js";
 import { SELF, env, reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Effect, Schema } from "effect";
@@ -83,10 +84,10 @@ describe("Better Auth resource server", () => {
     vi.restoreAllMocks();
   });
 
-  it("rejects a different configured issuer", () => {
-    expect(() =>
-      authSettings({ ...env, BETTER_AUTH_ISSUER: "https://other.example/api/auth" }),
-    ).toThrow(/BETTER_AUTH_ISSUER/u);
+  it("rejects a conflicting legacy issuer setting", () => {
+    const legacy = { ...env, BETTER_AUTH_ISSUER: "https://other.example/api/auth" };
+
+    expect(() => authSettings(legacy)).toThrow(/BETTER_AUTH_ISSUER/u);
   });
 
   it.each(["ES256", "RS384", "EdDSA"] as const)(
@@ -114,7 +115,7 @@ describe("Better Auth resource server", () => {
 
     expect(await metadata.json()).toMatchObject({
       resource: env.MCP_RESOURCE_URL,
-      authorization_servers: [env.BETTER_AUTH_ISSUER],
+      authorization_servers: [AUTH_ISSUER],
       scopes_supported: ["mcp:tools"],
     });
     const response = await SELF.fetch(mcpRequest());
@@ -334,7 +335,7 @@ describe("Better Auth resource server", () => {
     );
 
     expect(validated).toMatchObject({
-      props: authIdentity(env.BETTER_AUTH_ISSUER, "subject-a"),
+      props: authIdentity(AUTH_ISSUER, "subject-a"),
       clientId: "client-a",
       scope: ["mcp:tools"],
     });
@@ -466,7 +467,7 @@ describe("Better Auth resource server", () => {
             {
               type: "text",
               text: JSON.stringify({
-                userId: authIdentity(env.BETTER_AUTH_ISSUER, "subject-a").id,
+                userId: authIdentity(AUTH_ISSUER, "subject-a").id,
                 clientId,
               }),
             },

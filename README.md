@@ -62,6 +62,8 @@ pnpm deploy
 
 `pnpm deploy:preview` deploys a preview. `SENTRY_DSN` is optional.
 
+**Previews share production D1, KV and Auth.** Preview writes can change real shopping data. Use the local test fixtures for write tests. Workers Builds removes a linked preview when its Git branch is deleted. Closing a PR while keeping the branch does not remove it.
+
 ## Validate
 
 Run `pnpm run ci` for the full pre-push check. It generates Worker types and builds the views once, then checks lint, formatting, both TypeScript projects, unit tests, the Worker build, and browser journeys in parallel.

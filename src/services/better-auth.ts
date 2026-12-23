@@ -3,12 +3,13 @@ import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { Jwks, Jwt } from "effect/jose";
 
+import { AUTH_ISSUER } from "../auth-issuer.js";
+
 type McpSettingsEnv = { MCP_RESOURCE_URL: string; MCP_ALLOWED_ORIGINS?: string };
 
 export type AuthIdentity = { id: string; issuer: string; subject: string };
 
 type AuthBindings = {
-  BETTER_AUTH_ISSUER: string;
   BETTER_AUTH_JWKS_URL: string;
 };
 
@@ -29,7 +30,8 @@ const httpsUrl = Schema.String.check(
 );
 
 const settingsSchema = Schema.Struct({
-  BETTER_AUTH_ISSUER: Schema.Literal("https://auth.aranlucas.workers.dev/api/auth"),
+  // Reject stale overrides in existing .dev.vars files without requiring a binding.
+  BETTER_AUTH_ISSUER: Schema.optional(Schema.Literal(AUTH_ISSUER)),
   BETTER_AUTH_JWKS_URL: httpsUrl,
 });
 
@@ -37,7 +39,7 @@ export function authSettings(env: AuthBindings) {
   const parsed = Schema.decodeUnknownSync(settingsSchema)(env);
 
   return {
-    issuer: parsed.BETTER_AUTH_ISSUER,
+    issuer: AUTH_ISSUER,
     jwksUrl: parsed.BETTER_AUTH_JWKS_URL,
   };
 }
