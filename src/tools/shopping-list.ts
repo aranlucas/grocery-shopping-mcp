@@ -65,10 +65,21 @@ export const createShoppingListInputSchema = Schema.Struct({
   name: Schema.String.check(Schema.isMinLength(1))
     .check(Schema.isMaxLength(200))
     .pipe(Schema.annotateEncoded({ description: "List label, e.g. 'Tuesday dinner'." })),
-  items: Schema.mutable(Schema.Array(shoppingListItemInputSchema))
-    .check(Schema.isMinLength(1, { message: "Shopping list must include at least one item" }))
-    .check(Schema.isMaxLength(MAX_CATALOG_REQUESTS)),
-});
+  sourceListId: Schema.optional(listIdSchema).pipe(
+    Schema.annotateEncoded({ description: "Saved list to copy instead of supplying items" }),
+  ),
+  items: Schema.optional(
+    Schema.mutable(Schema.Array(shoppingListItemInputSchema))
+      .check(Schema.isMinLength(1, { message: "Shopping list must include at least one item" }))
+      .check(Schema.isMaxLength(MAX_CATALOG_REQUESTS)),
+  ),
+}).check(
+  Schema.makeFilter(
+    ({ items, sourceListId }) =>
+      (items === undefined) !== (sourceListId === undefined) ||
+      "Pass either items or sourceListId, but not both.",
+  ),
+);
 
 const shoppingListItemChangeSchema = strictStruct({
   upc: Schema.optional(upcSchema).pipe(
@@ -258,13 +269,25 @@ export function registerShoppingListTools(
     shoppingList,
   }: ShoppingListToolDependencies,
 ): void {
+  const readList = Effect.fnUntraced(function* (listId: string) {
+    const list = yield* shoppingList.get(listId).pipe(storage("read shopping list"));
+
+    if (!list) {
+      return yield* Effect.fail(
+        notFoundError(`No list with listId=${listId}. Call get_shopping_list with no listId.`),
+      );
+    }
+
+    return list;
+  });
+
   registerEffectAppTool(
     server,
     "create_shopping_list",
     {
       title: "Create Shopping List",
       description:
-        'Creates a NEW named shopping list; use get_shopping_list then update_shopping_list to append to an existing list. Returns `listId` for add_shopping_list_to_cart. Give exact Kroger items their `upc` from search_products, and use `productName` for free text. Example: {"name":"Tuesday dinner","items":[{"upc":"0001111041700","productName":"Milk","quantity":1}]}',
+        'Creates a NEW named shopping list from items or sourceListId. Copying resets checks and prices and flags pantry matches. Use update_shopping_list to append to an existing list. Returns `listId` for add_shopping_list_to_cart. Give exact Kroger items their `upc` from search_products, and use `productName` for free text. Example: {"name":"Tuesday dinner","items":[{"upc":"0001111041700","productName":"Milk","quantity":1}]}',
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,
@@ -274,11 +297,18 @@ export function registerShoppingListTools(
       },
       inputSchema: createShoppingListInputSchema,
     },
-    ({ name: listName, items }) =>
+    ({ name: listName, items, sourceListId }) =>
       Effect.gen(function* () {
         yield* getProps;
 
-        const enrichedItems = yield* toStoredItems(productService, items);
+        const enrichedItems = sourceListId
+          ? (yield* readList(sourceListId)).items.map(({ productName, quantity, upc, notes }) => ({
+              productName,
+              quantity,
+              upc,
+              notes,
+            }))
+          : yield* toStoredItems(productService, items ?? []);
 
         // Best-effort pantry/deal flags (see item-flags.ts): a storage/cache
         // miss or error yields no flag, never a failed tool call. Location is
@@ -388,17 +418,7 @@ export function registerShoppingListTools(
           resolvedId = matches[0].id;
         }
 
-        const listIdToRead = resolvedId;
-
-        const list = yield* shoppingList.get(listIdToRead).pipe(storage("read shopping list"));
-
-        if (!list) {
-          return yield* Effect.fail(
-            notFoundError(
-              `No list with listId=${listIdToRead}. Call get_shopping_list with no listId.`,
-            ),
-          );
-        }
+        const list = yield* readList(resolvedId);
 
         return shoppingListViewResult(list, describeList(list));
       }),

@@ -2,7 +2,6 @@
 
 ## Now
 
-- **Reuse last week's list:** copy a saved list into a new one, with items already in the pantry flagged for review.
 - **Check a list before the cart:** refresh a saved list's prices and stock at the store, and flag out-of-stock items before adding to cart.
 
 ## Next

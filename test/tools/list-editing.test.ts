@@ -1,3 +1,4 @@
+import { parseAppResult } from "@/app-results.js";
 import { Effect, Result, Schema } from "effect";
 import type { PromisePort } from "@test/promise-ports.js";
 import { toPromises } from "@test/promise-ports.js";
@@ -68,6 +69,64 @@ function storedItem(overrides: Partial<StoredShoppingListItem> = {}): StoredShop
 describe("shopping list editing tools", () => {
   beforeEach(() => {
     resetToolTestHarness();
+  });
+
+  it("copies a saved list with fresh unchecked items, no old prices and current pantry flags", async () => {
+    const milk = { productName: "Milk", upc: "0001111042578", quantity: 2, notes: "Whole" };
+    const flour = { productName: "Flour", quantity: 0.5 };
+    const { list, fixture, update, read } = await setupEdit([{ ...milk, price: 4 }, flour]);
+    await update({ listId: list.id, change: [{ itemId: list.items[0].id, checked: true }] });
+    await fixture.storage.pantry.add({ productName: "milk", quantity: 1, addedAt: "2026-12-20" });
+    const source = await read();
+    expect(source?.items[0]).toMatchObject({ checked: true, price: 4 });
+
+    const result = await getCapturedHandler("create_shopping_list")({
+      name: "Next week",
+      sourceListId: list.id,
+    });
+
+    expect(result.text).toContain("Whole | in pantry");
+    expect(result.text).not.toContain("Flour x0.5 | in pantry");
+    const data = parseAppResult(result);
+
+    if (data?.view !== "create_shopping_list") {
+      throw new Error("Expected an editable shopping list");
+    }
+
+    expect(data.listId).not.toBe(list.id);
+    const copy = await fixture.storage.shoppingList.get(data.listId);
+    expect(copy?.name).toBe("Next week");
+    expect(copy?.items).toMatchObject([
+      { ...milk, checked: false },
+      { ...flour, checked: false },
+    ]);
+    expect(copy?.items[0]).not.toHaveProperty("price");
+    expect(copy?.items[0].id).not.toBe(list.items[0].id);
+    expect(await read()).toEqual(source);
+  });
+
+  it("does not create a list when the source is missing", async () => {
+    const { fixture } = await setupEdit();
+
+    const result = await getCapturedHandler("create_shopping_list")({
+      name: "Next week",
+      sourceListId: "missing",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("get_shopping_list");
+    expect(await fixture.storage.shoppingList.list()).toHaveLength(1);
+  });
+
+  it("rejects a copy request with inline items instead of silently ignoring a source", async () => {
+    const { list } = await setupEdit();
+    await expect(
+      getCapturedHandler("create_shopping_list")({
+        name: "Next week",
+        sourceListId: list.id,
+        items: [{ productName: "Bread" }],
+      }),
+    ).rejects.toThrow(/items or sourceListId/);
   });
 
   it("requires an explicit zero to remove an item through quantity", () => {
