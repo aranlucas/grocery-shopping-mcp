@@ -77,6 +77,30 @@ describe("golden path (scripted agent, text-only)", () => {
     });
   }
 
+  it("reuses a saved list by text ID and flags pantry matches for review", async () => {
+    const created = await call("create_shopping_list", {
+      name: "Last week",
+      items: [{ productName: "Eggs", quantity: 2, price: 3 }],
+    });
+
+    const [sourceListId] = extractListIds(contentText(created));
+    await call("update_inventory", { pantry: { add: [{ name: "Eggs" }] } });
+
+    const copied = contentText(
+      await call("create_shopping_list", { name: "This week", sourceListId }),
+    );
+
+    expect(copied).toContain("Eggs x2 | in pantry");
+    expect(copied).not.toContain("$");
+    const [listId] = extractListIds(copied);
+    expect(listId).toBeDefined();
+    expect(listId).not.toBe(sourceListId);
+    const saved = contentText(await call("get_shopping_list", { listId }));
+    expect(saved).toContain("This week");
+    expect(saved).toContain("Eggs x2");
+    expect(stub.cartPuts).toHaveLength(0);
+  });
+
   it("cold start: find store → save it → options → choose/list → cart, in 5 calls", async () => {
     const stores = await call("search_stores", { zipCode: "98105" });
     const storeIds = extractStoreIds(contentText(stores));

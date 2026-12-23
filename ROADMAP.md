@@ -2,7 +2,6 @@
 
 ## Now
 
-- **Reuse last week's list:** copy a saved list into a new one, with items already in the pantry flagged for review.
 - **Check a list before the cart:** refresh a saved list's prices and stock at the store, and flag out-of-stock items before adding to cart.
 
 ## Next
@@ -21,6 +20,4 @@
 - Weekly-deal warnings pass raw upstream error text (URLs, response bodies) to the model and the shared cache. Ad and catalog text outside `shop_for_items` is not marked as untrusted data.
 - `get_shopping_list` with no arguments, and the pantry and equipment reads, return every row with no limit.
 - Removing or replacing a meal leaves its ingredient decisions in the plan; if the ingredient returns with the same amount, it shows as already reviewed.
-- `update_inventory` reports "used or removed N pantry items" even when no names matched.
-- `update_shopping_list` accepts fractional package counts that the cart add then rejects.
 - No per-shopper rate limit: one shopper can use up the shared Kroger API quota.

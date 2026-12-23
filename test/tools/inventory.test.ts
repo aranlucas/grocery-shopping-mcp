@@ -1,5 +1,7 @@
 import { Result, Schema } from "effect";
-import type { PromisePort } from "@test/promise-ports.js";
+import { createD1ShoppingStore } from "@/utils/d1-shopping-storage.js";
+import { ensureShoppingSchema, openTestShoppingDatabase } from "@test/d1-schema.js";
+import { toPromises, type PromisePort } from "@test/promise-ports.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ShoppingStore } from "@/utils/shopping-store.js";
@@ -51,6 +53,32 @@ describe("inventory and profile tools", () => {
     expect(Result.isSuccess(Schema.decodeUnknownResult(inputSchema)({ pantry: { add: [] } }))).toBe(
       false,
     );
+  });
+
+  it("counts only matched removals and names missing food and equipment", async () => {
+    await ensureShoppingSchema();
+    const store = createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());
+    const storage = makeStorage();
+    storage.updateInventory = toPromises(store).updateInventory;
+    registerInventoryTools(makeContext(storage));
+    const update = getCapturedHandler("update_inventory");
+    await update({
+      pantry: { add: [{ name: "Eggs", quantity: 12 }] },
+      equipment: { add: [{ name: "Pan" }] },
+    });
+
+    const result = await update({
+      pantry: { remove: [{ name: "eggs", quantity: 6 }, { name: "Egs" }] },
+      equipment: { remove: ["Whisk", "PAN"] },
+    });
+
+    expect(result.text).toContain("Used or removed 1 pantry item(s).");
+    expect(result.text).toContain("Not found in pantry: Egs.");
+    expect(result.text).toContain("Removed 1 equipment item(s).");
+    expect(result.text).toContain("Equipment not found: Whisk.");
+    expect(result.structuredContent).toMatchObject({
+      items: [{ productName: "Eggs", quantity: 6 }],
+    });
   });
 
   it("uses up and removes pantry items, with no clear-all path", async () => {

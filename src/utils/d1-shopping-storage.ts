@@ -134,25 +134,22 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
         }),
     );
 
-  const consumePantry = (items: InventoryChanges["consumePantry"]) =>
-    items.flatMap((item): BatchQuery[] => {
-      const owned = and(
-        eq(pantryItems.userId, userId),
-        eq(pantryItems.nameKey, nameKey(item.name)),
-      );
+  const consumePantry = (item: InventoryChanges["consumePantry"][number]): BatchQuery[] => {
+    const owned = and(eq(pantryItems.userId, userId), eq(pantryItems.nameKey, nameKey(item.name)));
 
-      if (item.quantity === undefined) {
-        return [db.delete(pantryItems).where(owned)];
-      }
+    if (item.quantity === undefined) {
+      return [db.delete(pantryItems).where(owned).returning({ name: pantryItems.nameKey })];
+    }
 
-      return [
-        db
-          .update(pantryItems)
-          .set({ quantity: sql`${pantryItems.quantity} - ${item.quantity}` })
-          .where(owned),
-        db.delete(pantryItems).where(and(owned, sql`${pantryItems.quantity} <= 0`)),
-      ];
-    });
+    return [
+      db
+        .update(pantryItems)
+        .set({ quantity: sql`${pantryItems.quantity} - ${item.quantity}` })
+        .where(owned)
+        .returning({ name: pantryItems.nameKey }),
+      db.delete(pantryItems).where(and(owned, sql`${pantryItems.quantity} <= 0`)),
+    ];
+  };
 
   const addEquipment = (entries: InventoryChanges["addEquipment"]) =>
     entries.map((item) =>
@@ -178,7 +175,8 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
     entries.map((name) =>
       db
         .delete(equipmentItems)
-        .where(and(eq(equipmentItems.userId, userId), eq(equipmentItems.nameKey, nameKey(name)))),
+        .where(and(eq(equipmentItems.userId, userId), eq(equipmentItems.nameKey, nameKey(name))))
+        .returning({ name: equipmentItems.nameKey }),
     );
 
   const getListRow = (listId: string) =>
@@ -246,12 +244,19 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
     updateInventory: (changes) =>
       d1Query(
         Effect.gen(function* () {
-          const writes = [
-            ...addPantry(changes.addPantry),
-            ...consumePantry(changes.consumePantry),
-            ...addEquipment(changes.addEquipment),
-            ...removeEquipment(changes.removeEquipment),
-          ];
+          const writes: BatchQuery[] = addPantry(changes.addPantry);
+
+          // Only the first statement reports a match. A depleted row also gets cleaned up.
+          const pantryIndexes = changes.consumePantry.map((item) => {
+            const index = writes.length;
+            writes.push(...consumePantry(item));
+
+            return index;
+          });
+
+          writes.push(...addEquipment(changes.addEquipment));
+          const equipmentStart = writes.length;
+          writes.push(...removeEquipment(changes.removeEquipment));
 
           // D1 commits the changes and reads both snapshots in one transaction.
           const pantry = batchSelect(db, pantryItems, pantryOwner);
@@ -264,6 +269,12 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
           ]);
 
           return {
+            unmatchedPantry: changes.consumePantry
+              .filter((_, i) => !results[pantryIndexes[i]].length)
+              .map(({ name }) => name),
+            unmatchedEquipment: changes.removeEquipment.filter(
+              (_, i) => !results[equipmentStart + i].length,
+            ),
             pantry: toPantryItems(pantry.mapRows(results.at(-2) ?? [])),
             equipment: toEquipmentItems(equipment.mapRows(results.at(-1) ?? [])),
           };
@@ -350,7 +361,7 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
       consume: (items) =>
         d1Query(
           Effect.gen(function* () {
-            const writes = consumePantry(items);
+            const writes = items.flatMap(consumePantry);
 
             return toPantryItems(yield* writeThenRead(db, writes, pantryItems, pantryOwner));
           }),

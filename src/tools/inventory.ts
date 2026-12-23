@@ -194,11 +194,17 @@ export function registerInventoryTools(
           removeEquipment,
         }).pipe(storage("update inventory"));
 
+        const { unmatchedPantry, unmatchedEquipment } = updated;
+
         const summary = [
           addPantry.length && `Added ${addPantry.length} pantry item(s).`,
-          consumePantry.length && `Used or removed ${consumePantry.length} pantry item(s).`,
+          consumePantry.length &&
+            `Used or removed ${consumePantry.length - unmatchedPantry.length} pantry item(s).`,
+          unmatchedPantry.length && `Not found in pantry: ${unmatchedPantry.join(", ")}.`,
           addEquipment.length && `Added ${addEquipment.length} equipment item(s).`,
-          removeEquipment.length && `Removed ${removeEquipment.length} equipment item(s).`,
+          removeEquipment.length &&
+            `Removed ${removeEquipment.length - unmatchedEquipment.length} equipment item(s).`,
+          unmatchedEquipment.length && `Equipment not found: ${unmatchedEquipment.join(", ")}.`,
         ].filter(Boolean);
 
         const pantryItems = addPantry.length || consumePantry.length ? updated.pantry : undefined;
