@@ -7,7 +7,7 @@ import type { AppError } from "../errors.js";
 import type { ShoppingList, ShoppingListItem, ShoppingListSummary } from "../domain/shopping.js";
 
 import { hasValidPackageCount, PACKAGE_COUNT_MESSAGE } from "../domain/shopping.js";
-import { appResult } from "../app-results.js";
+import { appResult, type AppResultPayloads } from "../app-results.js";
 import { notFoundError } from "../errors.js";
 import { MAX_CATALOG_REQUESTS } from "../services/kroger/catalog-workload.js";
 import type { ProductService } from "../services/kroger/product-service.js";
@@ -18,6 +18,7 @@ import type {
   PreferredLocationStore,
   ShoppingListStore,
 } from "../utils/shopping-store.js";
+import { offsetSchema, pageNote, pageOf, pagePosition, type Page } from "../utils/paging.js";
 import { getProps } from "../utils/request-identity.js";
 import { resolveLocation } from "../utils/resolve-location.js";
 import { storage } from "../utils/result.js";
@@ -169,12 +170,15 @@ export const deleteShoppingListInputSchema = Schema.Struct({
   ),
 });
 
+const LISTS_PER_PAGE = 50;
+
 export const getShoppingListInputSchema = Schema.Struct({
   listId: Schema.optional(listIdSchema),
   name: Schema.optional(
     Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
   ).pipe(Schema.annotateEncoded({ description: "List name, instead of listId" })),
   includeArchived: Schema.optional(coercedBooleanSchema),
+  offset: offsetSchema("Lists to skip; pass the nextOffset from the previous page"),
 });
 
 type ShoppingListItemInput = (typeof shoppingListItemInputSchema)["Type"];
@@ -276,19 +280,27 @@ function describeList(list: ShoppingList): string {
   return `Shopping list "${list.name}" ${label} has ${formatListSize(list.items)}.\n\n${listItemLines(list)}`;
 }
 
-function listSummaryLines(lists: ShoppingListSummary[]): string {
-  return lists
-    .map(
-      (list, index) =>
-        `${index + 1}. listId=${list.id} "${list.name}" (${list.itemCount} items${list.householdName === null ? "" : `, shared with "${list.householdName}"`}${list.status === "archived" ? ", archived" : ""})`,
-    )
-    .join("\n");
+function listSummaryLines(page: Page<ShoppingListSummary>): string {
+  const lines = page.rows.map(
+    (list, index) =>
+      `${page.offset + index + 1}. listId=${list.id} "${list.name}" (${list.itemCount} items${list.householdName === null ? "" : `, shared with "${list.householdName}"`}${list.status === "archived" ? ", archived" : ""})`,
+  );
+
+  return [...lines, ...pageNote(page, "lists", "nextOffset")].join("\n");
 }
 
-function shoppingListsViewResult(lists: ShoppingListSummary[], text: string) {
+function shoppingListsViewResult(
+  page: Page<ShoppingListSummary>,
+  text: string,
+  filters: Pick<AppResultPayloads["shopping_lists"], "name" | "includeArchived"> = {},
+) {
   return {
     content: [{ type: "text" as const, text }],
-    ...appResult("shopping_lists", { lists }),
+    ...appResult("shopping_lists", {
+      lists: page.rows,
+      ...pagePosition(page),
+      ...filters,
+    }),
   };
 }
 
@@ -406,7 +418,7 @@ export function registerShoppingListTools(
     {
       title: "Get Shopping List",
       description:
-        "With listId or name, reads that list's items and `itemId`s. With neither, lists every personal and household list and its `listId`. Archived lists show only with includeArchived.",
+        "With listId or name, reads that list's items and `itemId`s. With neither, lists personal and household lists and their `listId`s, newest first, 50 at a time. Archived lists show only with includeArchived.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: true,
@@ -416,7 +428,7 @@ export function registerShoppingListTools(
       },
       inputSchema: getShoppingListInputSchema,
     },
-    ({ listId, name, includeArchived }) =>
+    ({ listId, name, includeArchived, offset }) =>
       Effect.gen(function* () {
         let resolvedId = listId;
 
@@ -426,16 +438,14 @@ export function registerShoppingListTools(
             .pipe(storage("read shopping lists"));
 
           if (!name) {
-            if (lists.length === 0) {
-              return shoppingListsViewResult(
-                [],
-                "No saved lists yet. Create one with create_shopping_list.",
-              );
-            }
+            const page = pageOf(lists, offset, LISTS_PER_PAGE);
 
             return shoppingListsViewResult(
-              lists,
-              `${lists.length} shopping list(s).\n\n${listSummaryLines(lists)}`,
+              page,
+              page.total === 0
+                ? "No saved lists yet. Create one with create_shopping_list."
+                : `${page.total} shopping list(s).\n\n${listSummaryLines(page)}`,
+              { includeArchived },
             );
           }
 
@@ -450,9 +460,12 @@ export function registerShoppingListTools(
           }
 
           if (matches.length > 1) {
+            const page = pageOf(matches, offset, LISTS_PER_PAGE);
+
             return shoppingListsViewResult(
-              matches,
-              `${matches.length} lists match "${name}". Pass the listId you want.\n\n${listSummaryLines(matches)}`,
+              page,
+              `${page.total} lists match "${name}". Pass the listId you want.\n\n${listSummaryLines(page)}`,
+              { name, includeArchived },
             );
           }
 
@@ -543,7 +556,7 @@ export function registerShoppingListTools(
     {
       title: "Delete Shopping List",
       description:
-        "Permanently deletes one saved list, for everyone it is shared with; to keep it, archive it with update_shopping_list. Only call when the shopper asks to delete that list. Does not change the Kroger cart; a prepared meal plan keeps its status and will not recreate the list. Returns the remaining lists.",
+        "Permanently deletes one saved list, for everyone it is shared with; to keep it, archive it with update_shopping_list. Only call when the shopper asks to delete that list. Does not change the Kroger cart; a prepared meal plan keeps its status and will not recreate the list. Returns the remaining lists, up to 50.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,
@@ -572,7 +585,10 @@ export function registerShoppingListTools(
           storage("read shopping lists"),
           Effect.match({
             onSuccess: (remaining) =>
-              shoppingListsViewResult(remaining, `${text} ${remaining.length} list(s) remain.`),
+              shoppingListsViewResult(
+                pageOf(remaining, 0, LISTS_PER_PAGE),
+                `${text} ${remaining.length} list(s) remain.`,
+              ),
             onFailure: () => textResult(text),
           }),
         );

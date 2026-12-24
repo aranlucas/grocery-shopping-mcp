@@ -18,6 +18,7 @@ import {
   formatPantryListCompact,
   formatPreferredLocationCompact,
 } from "../utils/format-response.js";
+import { offsetSchema, pageNote, pageOf, type Page } from "../utils/paging.js";
 import { getProps } from "../utils/request-identity.js";
 import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
@@ -129,24 +130,49 @@ export const updateInventoryInputSchema = Schema.Struct({
 
 type PantryEntry = (typeof pantrySetSchema)["Type"];
 
-function pantryResponse(text: string, items: PantryItem[], actionDetail: string) {
+function pantryResponse(text: string, page: Page<PantryItem>, actionDetail: string) {
   return {
     content: [{ type: "text" as const, text }],
     ...appResult("pantry", {
-      items,
+      items: page.rows,
+      ...(page.rows.length < page.total && { total: page.total }),
       actionDetail,
     }),
   };
 }
 
-function equipmentResponse(text: string, items: EquipmentItem[], actionDetail: string) {
+function equipmentResponse(text: string, page: Page<EquipmentItem>, actionDetail: string) {
   return {
     content: [{ type: "text" as const, text }],
     ...appResult("kitchen_equipment", {
-      items,
+      items: page.rows,
+      ...(page.rows.length < page.total && { total: page.total }),
       actionDetail,
     }),
   };
+}
+
+const INVENTORY_PER_PAGE = 100;
+
+/** The food to use first comes first, so the first page never hides it. */
+function pantryPage(items: PantryItem[], offset = 0): Page<PantryItem> {
+  const now = Date.now();
+
+  const daysLeft = ({ expiresAt }: PantryItem) => {
+    const expiry = classifyExpiry(expiresAt, now);
+
+    return "daysUntil" in expiry ? expiry.daysUntil : Number.MAX_SAFE_INTEGER;
+  };
+
+  return pageOf(
+    items.toSorted((a, b) => daysLeft(a) - daysLeft(b)),
+    offset,
+    INVENTORY_PER_PAGE,
+  );
+}
+
+function equipmentPage(items: EquipmentItem[], offset = 0): Page<EquipmentItem> {
+  return pageOf(items, offset, INVENTORY_PER_PAGE);
 }
 
 const getShoppingProfileInputSchema = Schema.Struct({
@@ -158,6 +184,8 @@ const getShoppingProfileInputSchema = Schema.Struct({
       description: "Store for weekly deals; defaults to the preferred store",
     }),
   ),
+  pantryOffset: offsetSchema("Pantry items to skip; pass the previous pantryNextOffset"),
+  equipmentOffset: offsetSchema("Equipment to skip; pass the previous equipmentNextOffset"),
 });
 
 export type InventoryToolDependencies = {
@@ -244,19 +272,35 @@ export function registerInventoryTools(
         ].filter(Boolean);
 
         const pantryItems =
-          addPantry.length || setPantry.length || consumePantry.length ? updated.pantry : undefined;
+          addPantry.length || setPantry.length || consumePantry.length
+            ? pantryPage(updated.pantry)
+            : undefined;
 
         const equipmentItems =
-          addEquipment.length || removeEquipment.length ? updated.equipment : undefined;
+          addEquipment.length || removeEquipment.length
+            ? equipmentPage(updated.equipment)
+            : undefined;
 
         const sections = [summary.join(" ")];
 
         if (pantryItems) {
-          sections.push(`Pantry now:\n${formatPantryListCompact(pantryItems)}`);
+          sections.push(
+            [
+              "Pantry now:",
+              formatPantryListCompact(pantryItems.rows),
+              ...pageNote(pantryItems, "pantry items", "get_shopping_profile with pantryOffset"),
+            ].join("\n"),
+          );
         }
 
         if (equipmentItems) {
-          sections.push(`Equipment now:\n${formatEquipmentListCompact(equipmentItems)}`);
+          sections.push(
+            [
+              "Equipment now:",
+              formatEquipmentListCompact(equipmentItems.rows),
+              ...pageNote(equipmentItems, "equipment", "get_shopping_profile with equipmentOffset"),
+            ].join("\n"),
+          );
         }
 
         const text = sections.join("\n\n");
@@ -264,7 +308,7 @@ export function registerInventoryTools(
 
         return pantryItems
           ? pantryResponse(text, pantryItems, actionDetail)
-          : equipmentResponse(text, equipmentItems ?? [], actionDetail);
+          : equipmentResponse(text, equipmentItems ?? equipmentPage([]), actionDetail);
       }),
   );
 
@@ -274,7 +318,7 @@ export function registerInventoryTools(
     {
       title: "Get Shopping Profile",
       description:
-        "Read the preferred store, pantry by expiry, equipment, frequent purchases, and restock suggestions. Use before personalized shopping or meal planning. Set includeWeeklyDeals to plan around sales.",
+        "Read the preferred store, pantry by expiry, equipment (100 of each at a time), frequent purchases, and restock suggestions. Use before personalized shopping or meal planning. Set includeWeeklyDeals to plan around sales.",
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -283,11 +327,11 @@ export function registerInventoryTools(
       },
       inputSchema: getShoppingProfileInputSchema,
     },
-    ({ includeWeeklyDeals, storeId }) =>
+    ({ includeWeeklyDeals, storeId, pantryOffset, equipmentOffset }) =>
       Effect.gen(function* () {
         yield* getProps;
 
-        const [[preferredStore, pantryItems, equipmentItems, recentOrders], weeklyDeals] =
+        const [[preferredStore, savedPantry, savedEquipment, recentOrders], weeklyDeals] =
           yield* Effect.all(
             [
               Effect.all(
@@ -308,22 +352,15 @@ export function registerInventoryTools(
 
         const now = Date.now();
 
-        const pantryView = pantryItems
-          .map((item) => {
-            const expiry = classifyExpiry(item.expiresAt, now);
+        const pantryItems = pantryPage(savedPantry, pantryOffset);
+        const equipmentItems = equipmentPage(savedEquipment, equipmentOffset);
 
-            return {
-              name: item.productName,
-              quantity: item.quantity,
-              expiresAt: item.expiresAt,
-              expiry: expiry.status,
-              daysUntil: "daysUntil" in expiry ? expiry.daysUntil : undefined,
-            };
-          })
-          .toSorted(
-            (a, b) =>
-              (a.daysUntil ?? Number.POSITIVE_INFINITY) - (b.daysUntil ?? Number.POSITIVE_INFINITY),
-          );
+        const pantryView = pantryItems.rows.map((item) => ({
+          name: item.productName,
+          quantity: item.quantity,
+          expiresAt: item.expiresAt,
+          expiry: classifyExpiry(item.expiresAt, now).status,
+        }));
 
         const frequentItems = computeFrequentlyPurchasedItems(recentOrders, 10);
         const restockSuggestions = computeRestockSuggestions(recentOrders);
@@ -338,7 +375,7 @@ export function registerInventoryTools(
           "Pantry:",
         ];
 
-        if (pantryView.length === 0) {
+        if (pantryItems.total === 0) {
           parts.push("- empty");
         }
 
@@ -355,17 +392,25 @@ export function registerInventoryTools(
           parts.push(`- ${item.name} x${item.quantity}${note}`);
         }
 
-        parts.push("", "Kitchen equipment:");
+        parts.push(
+          ...pageNote(pantryItems, "pantry items", "pantryOffset"),
+          "",
+          "Kitchen equipment:",
+        );
 
-        if (equipmentItems.length === 0) {
+        if (equipmentItems.total === 0) {
           parts.push("- none");
         }
 
-        for (const item of equipmentItems) {
+        for (const item of equipmentItems.rows) {
           parts.push(`- ${item.equipmentName}${item.category ? ` (${item.category})` : ""}`);
         }
 
-        parts.push("", "Frequently purchased:");
+        parts.push(
+          ...pageNote(equipmentItems, "equipment", "equipmentOffset"),
+          "",
+          "Frequently purchased:",
+        );
 
         if (frequentItems.length === 0) {
           parts.push("- no order history yet");
@@ -395,16 +440,15 @@ export function registerInventoryTools(
           content: [{ type: "text" as const, text: parts.join("\n") }],
           structuredContent: {
             preferredStore: preferredStore ?? null,
-            pantry: pantryView.map((item) => ({
-              name: item.name,
-              quantity: item.quantity,
-              expiresAt: item.expiresAt,
-              expiry: item.expiry,
-            })),
-            equipment: equipmentItems.map((item) => ({
+            pantry: pantryView,
+            pantryTotal: pantryItems.total,
+            pantryNextOffset: pantryItems.nextOffset,
+            equipment: equipmentItems.rows.map((item) => ({
               name: item.equipmentName,
               category: item.category,
             })),
+            equipmentTotal: equipmentItems.total,
+            equipmentNextOffset: equipmentItems.nextOffset,
             frequentlyPurchased: frequentItems,
             restock: restockSuggestions,
           },
