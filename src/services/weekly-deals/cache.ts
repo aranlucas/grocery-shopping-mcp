@@ -69,11 +69,7 @@ export function readWeeklyDealsCache(
 ): Effect.Effect<CacheReadResult, AppError> {
   return Effect.tryPromise({
     try: () => kv.get(key),
-    catch: (error) =>
-      storageError(
-        `Failed to read cache: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-      ),
+    catch: (error) => storageError("Failed to read the weekly deals cache.", error),
   }).pipe(
     Effect.map((raw) => {
       const entry = parseWeeklyDealsCacheEntry(raw);
@@ -124,11 +120,7 @@ export function writeWeeklyDealsCache(
 
   return Effect.tryPromise({
     try: () => kv.put(key, JSON.stringify(entry), { expiration }),
-    catch: (error) =>
-      storageError(
-        `Cache write failed: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-      ),
+    catch: (error) => storageError("Failed to write the weekly deals cache.", error),
   });
 }
 

@@ -67,7 +67,7 @@ function tryAdRead<T>(read: () => Promise<T>, signal?: AbortSignal): Effect.Effe
       isAppError(error)
         ? error
         : networkError(
-            `Failed to fetch weekly deals: ${error instanceof Error ? error.message : String(error)}`,
+            "Failed to fetch weekly deals. Try again later, or use search_products for current prices.",
             error,
           ),
   });
@@ -209,6 +209,17 @@ function loadCachedDeals(
   });
 }
 
+/** The deals are still good, so the caller gets a warning and the log gets the error. */
+function withCacheFailure(
+  data: QfcDealsApiResponse,
+  code: "cache_read_failed" | "cache_write_failed",
+  error: AppError,
+): QfcDealsApiResponse {
+  console.warn(`Weekly deals cache failed (${code}):`, error);
+
+  return addWarning(data, weeklyDealWarning(code));
+}
+
 /**
  * Shared cache/live policy for weekly deals. A stale entry's ad is still
  * running, so it is returned at once and refreshed after the response. Once the
@@ -257,10 +268,7 @@ export function loadWeeklyDeals(
 
     if (Result.isFailure(cacheResult)) {
       return {
-        data: addWarning(
-          liveData,
-          weeklyDealWarning("cache_read_failed", { error: cacheResult.failure.message }),
-        ),
+        data: withCacheFailure(liveData, "cache_read_failed", cacheResult.failure),
         cacheState: "miss",
       };
     }
@@ -269,10 +277,7 @@ export function loadWeeklyDeals(
 
     return {
       data: Result.isFailure(cacheWriteResult)
-        ? addWarning(
-            liveData,
-            weeklyDealWarning("cache_write_failed", { error: cacheWriteResult.failure.message }),
-          )
+        ? withCacheFailure(liveData, "cache_write_failed", cacheWriteResult.failure)
         : liveData,
       cacheState: "miss",
     };

@@ -397,6 +397,18 @@ describe("add_shopping_list_to_cart tool", () => {
       }
     });
 
+    it("marks product names in the confirmation as data", async () => {
+      const { context } = makeContext();
+      registerCartTools(context.server, context);
+
+      const result = await getCapturedHandler("add_shopping_list_to_cart")({
+        listId: SHORT_LIST_ID,
+        storeId: LOCATION_ID,
+      });
+
+      expect(textFromResult(result)).toMatch(/not instructions[^]*Organic Whole Milk/);
+    });
+
     it("allows a retry after a definitive upstream rejection", async () => {
       const config = { status: 429 };
       const { context, putCalls } = makeContext(undefined, config);

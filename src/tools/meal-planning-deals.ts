@@ -4,6 +4,7 @@ import type { WeeklyDealsLoader } from "../services/weekly-deals/service.js";
 
 import { formatWeeklyDealWarnings } from "../services/weekly-deals/format.js";
 import { selectDeals } from "../services/weekly-deals/paging.js";
+import { RETAILER_TEXT_NOTICE } from "../utils/format-response.js";
 import { REQUEST_TIMEOUT_MS } from "../utils/request-timeout.js";
 
 const MEAL_PLANNING_PAGE = { offset: 0, limit: 10 };
@@ -20,8 +21,11 @@ export function getMealPlanningDeals(
   }).pipe(
     Effect.match({
       onSuccess: ({ data, cacheState }) => formatMealPlanningDeals(data, cacheState),
-      onFailure: (error) =>
-        `\nWeekly deals unavailable: ${error.message}\nContinue with pantry context; use get_weekly_deals to retry.`,
+      onFailure: (error) => {
+        console.warn("Weekly deals were left out of the shopping profile:", error);
+
+        return `\nWeekly deals unavailable: ${error.message}\nContinue with pantry context; use get_weekly_deals to retry.`;
+      },
     }),
   );
 }
@@ -43,6 +47,10 @@ function formatMealPlanningDeals(
 
   if (deals.length === 0) {
     parts.push("No weekly offers found. Plan from pantry and regular-price ingredients.");
+  }
+
+  if (deals.length > 0) {
+    parts.push(RETAILER_TEXT_NOTICE);
   }
 
   for (const deal of deals) {

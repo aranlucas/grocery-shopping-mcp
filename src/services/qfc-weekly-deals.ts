@@ -7,6 +7,7 @@ import type {
   NormalizedWeeklyDeal,
   ProductSearchProduct,
   QfcDealsApiResponse,
+  WeeklyDealWarning,
 } from "./weekly-deals/schema.js";
 
 import { isAppError } from "../errors.js";
@@ -184,12 +185,14 @@ function inferDivisionCode(locationId: string, explicit?: string): string {
   return locationId.slice(0, 3);
 }
 
-function safeErrorMessage(cause: unknown): string {
-  if (cause instanceof Error) {
-    return cause.message;
-  }
+/** Warnings reach the model and the shared cache, so the raw error is only logged. */
+function failureWarning(
+  code: "circular_fetch_failed" | "print_ad_failed",
+  cause: unknown,
+): WeeklyDealWarning {
+  console.warn(`Weekly deals source failed (${code}):`, cause);
 
-  return String(cause);
+  return weeklyDealWarning(code);
 }
 
 function offersDegraded({ failed, total }: OfferReadTally): boolean {
@@ -387,7 +390,7 @@ async function fetchDealsBySearchApi(params: SearchDealsParams): Promise<SearchD
       throw firstFailure;
     }
 
-    throw new Error(`All weekly deal searches failed: ${safeErrorMessage(firstFailure)}`);
+    throw new Error("All weekly deal searches failed.", { cause: firstFailure });
   }
 
   const allProducts = results.flatMap((result) => result.products);
@@ -620,7 +623,7 @@ async function readPrintAdOutline(params: PrintAdOutlineParams): Promise<PrintAd
   if (selectedPages.length > 0 && failedPageCount === selectedPages.length) {
     const firstFailure = pageResponses.find((page) => page.error !== undefined)?.error;
 
-    throw new Error(`All print-ad pages failed: ${safeErrorMessage(firstFailure)}`);
+    throw new Error("All print-ad pages failed.", { cause: firstFailure });
   }
 
   const parsedOffers = pageResponses.flatMap((page) => page.offers);
@@ -742,11 +745,7 @@ export async function getQfcWeeklyDeals(
     shoppableCircular = selected.shoppable;
     printCircular = selected.print;
   } catch (error) {
-    warnings.push(
-      weeklyDealWarning("circular_fetch_failed", {
-        error: safeErrorMessage(error),
-      }),
-    );
+    warnings.push(failureWarning("circular_fetch_failed", error));
   }
 
   // Primary: print-ad parsing via DACS (no auth required)
@@ -810,11 +809,7 @@ export async function getQfcWeeklyDeals(
         meta,
       });
     } catch (error) {
-      warnings.push(
-        weeklyDealWarning("print_ad_failed", {
-          error: safeErrorMessage(error),
-        }),
-      );
+      warnings.push(failureWarning("print_ad_failed", error));
     }
   }
 
@@ -843,7 +838,7 @@ export async function getQfcWeeklyDeals(
       }
 
       if (failures.length > 0) {
-        meta.failureMessages = failures.map((failure) => safeErrorMessage(failure)).slice(0, 3);
+        console.warn("Weekly deal searches failed:", failures.slice(0, 3));
       }
 
       return normalizedResult({
@@ -857,20 +852,13 @@ export async function getQfcWeeklyDeals(
         meta,
       });
     } catch (error) {
-      warnings.push(
-        weeklyDealWarning("search_failed", {
-          error: safeErrorMessage(error),
-        }),
-      );
-
       if (isAppError(error)) {
         throw error;
       }
 
-      throw new Error(
-        `Failed to fetch deals from all sources (division ${divisionCode}). ${safeErrorMessage(error)}`.trim(),
-        { cause: error },
-      );
+      throw new Error(`Failed to fetch deals from all sources (division ${divisionCode}).`, {
+        cause: error,
+      });
     }
   }
 
