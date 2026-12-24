@@ -146,6 +146,8 @@ function applyChange(households: HouseholdStore, change: HouseholdChange) {
   }).pipe(Effect.map((outcome): HouseholdOutcome => outcome));
 }
 
+const getHouseholdsInputSchema = Schema.Struct({});
+
 export function registerHouseholdTools(server: McpRegistration, households: HouseholdStore): void {
   registerEffectAppTool(
     server,
@@ -160,7 +162,7 @@ export function registerHouseholdTools(server: McpRegistration, households: Hous
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: Schema.Struct({}),
+      inputSchema: getHouseholdsInputSchema,
     },
     () =>
       Effect.gen(function* () {

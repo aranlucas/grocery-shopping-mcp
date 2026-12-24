@@ -1,6 +1,30 @@
 import type { McpRegistration } from "./utils/effect-mcp.js";
 import { Schema, Effect } from "effect";
 
+const planShoppingRouteArgsSchema = Schema.Struct({
+  grocery_list: Schema.optional(Schema.String).pipe(
+    Schema.annotateEncoded({ description: "Optional grocery list items to organize" }),
+  ),
+});
+
+const setPreferredStoreArgsSchema = Schema.Struct({
+  zip_code: Schema.optional(Schema.String.check(Schema.isBetweenLength(5, 5))).pipe(
+    Schema.annotateEncoded({ description: "Optional zip code to search for nearby stores" }),
+  ),
+});
+
+const shopRecipeIngredientsArgsSchema = Schema.Struct({
+  recipe_type: Schema.String.pipe(
+    Schema.withDecodingDefaultType(Effect.sync(() => "classic apple pie")),
+  ).pipe(Schema.annotateEncoded({ description: "The recipe or dish the user wants to shop for" })),
+});
+
+const planMealsFromPantryArgsSchema = Schema.Struct({
+  meal_count: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.sync(() => "3"))).pipe(
+    Schema.annotateEncoded({ description: "Number of meals to plan" }),
+  ),
+});
+
 export function registerPrompts(server: McpRegistration) {
   server.registerPrompt(
     "plan_shopping_route",
@@ -8,11 +32,7 @@ export function registerPrompts(server: McpRegistration) {
       title: "Plan Shopping Route",
       description:
         "Plan an efficient in-store shopping route by matching grocery items to product departments and aisle information.",
-      argsSchema: Schema.Struct({
-        grocery_list: Schema.optional(Schema.String).pipe(
-          Schema.annotateEncoded({ description: "Optional grocery list items to organize" }),
-        ),
-      }),
+      argsSchema: planShoppingRouteArgsSchema,
     },
     ({ grocery_list }) => ({
       messages: [
@@ -51,11 +71,7 @@ IMPORTANT: DO NOT add items to my cart. Only help me organize the shopping path.
       title: "Set Preferred Store",
       description:
         "Guide the user through finding nearby Kroger/QFC stores and saving one as their preferred store.",
-      argsSchema: Schema.Struct({
-        zip_code: Schema.optional(Schema.String.check(Schema.isBetweenLength(5, 5))).pipe(
-          Schema.annotateEncoded({ description: "Optional zip code to search for nearby stores" }),
-        ),
-      }),
+      argsSchema: setPreferredStoreArgsSchema,
     },
     ({ zip_code }) => ({
       messages: [
@@ -85,13 +101,7 @@ This will make future shopping and product searches more convenient.`,
       title: "Shop Recipe Ingredients",
       description:
         "Help the user turn a recipe or dish idea into shoppable Kroger/QFC ingredients, a shopping list, and optional cart handoff.",
-      argsSchema: Schema.Struct({
-        recipe_type: Schema.String.pipe(
-          Schema.withDecodingDefaultType(Effect.sync(() => "classic apple pie")),
-        ).pipe(
-          Schema.annotateEncoded({ description: "The recipe or dish the user wants to shop for" }),
-        ),
-      }),
+      argsSchema: shopRecipeIngredientsArgsSchema,
     },
     ({ recipe_type }) => ({
       messages: [
@@ -121,11 +131,7 @@ Please make sure to check product availability at my preferred location before a
       title: "Plan Meals From Pantry",
       description:
         "Use pantry, expiry, equipment, and recent-order context to draft meal ideas and optionally prepare a shopping list for missing ingredients.",
-      argsSchema: Schema.Struct({
-        meal_count: Schema.String.pipe(Schema.withDecodingDefaultType(Effect.sync(() => "3"))).pipe(
-          Schema.annotateEncoded({ description: "Number of meals to plan" }),
-        ),
-      }),
+      argsSchema: planMealsFromPantryArgsSchema,
     },
     ({ meal_count }) => {
       const parsedCount = Number.parseInt(meal_count ?? "3", 10);

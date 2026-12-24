@@ -43,6 +43,40 @@ function compactLocation(location: Location): LocationData {
   };
 }
 
+const searchStoresInputSchema = strictStruct({
+  zipCode: Schema.optional(Schema.Trim.check(Schema.isBetweenLength(5, 5))).pipe(
+    Schema.annotateEncoded({
+      description: "5-digit zip code to search near. Ask the user if you don't know it.",
+    }),
+  ),
+  storeId: Schema.optional(storeIdSchema).pipe(
+    Schema.annotateEncoded({
+      description: "8-character storeId to look up one store's hours and departments",
+    }),
+  ),
+  limit: CoercedNumber.check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(1))
+    .check(Schema.isLessThanOrEqualTo(20))
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 5))),
+  chain: Schema.optional(Schema.String).pipe(
+    Schema.annotateEncoded({
+      description: "Only return one banner, e.g. 'QFC' or 'KROGER'. Omit to search every banner.",
+    }),
+  ),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      Boolean(input.zipCode ?? input.storeId) ||
+      'Pass zipCode (5 digits) to search, or storeId for one store. Example: {"zipCode":"98105"}',
+  ),
+);
+
+const setPreferredStoreInputSchema = Schema.Struct({
+  storeId: storeIdSchema.pipe(
+    Schema.annotateEncoded({ description: "8-character storeId from search_stores" }),
+  ),
+});
+
 export type LocationToolDependencies = {
   locationClient: KrogerClients["locationClient"];
   preferredLocation: PreferredLocationStore;
@@ -66,34 +100,7 @@ export function registerLocationTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: strictStruct({
-        zipCode: Schema.optional(Schema.Trim.check(Schema.isBetweenLength(5, 5))).pipe(
-          Schema.annotateEncoded({
-            description: "5-digit zip code to search near. Ask the user if you don't know it.",
-          }),
-        ),
-        storeId: Schema.optional(storeIdSchema).pipe(
-          Schema.annotateEncoded({
-            description: "8-character storeId to look up one store's hours and departments",
-          }),
-        ),
-        limit: CoercedNumber.check(Schema.isInt())
-          .check(Schema.isGreaterThanOrEqualTo(1))
-          .check(Schema.isLessThanOrEqualTo(20))
-          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 5))),
-        chain: Schema.optional(Schema.String).pipe(
-          Schema.annotateEncoded({
-            description:
-              "Only return one banner, e.g. 'QFC' or 'KROGER'. Omit to search every banner.",
-          }),
-        ),
-      }).check(
-        Schema.makeFilter(
-          (input) =>
-            Boolean(input.zipCode ?? input.storeId) ||
-            'Pass zipCode (5 digits) to search, or storeId for one store. Example: {"zipCode":"98105"}',
-        ),
-      ),
+      inputSchema: searchStoresInputSchema,
     },
     (input) =>
       Effect.gen(function* () {
@@ -180,11 +187,7 @@ export function registerLocationTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: Schema.Struct({
-        storeId: storeIdSchema.pipe(
-          Schema.annotateEncoded({ description: "8-character storeId from search_stores" }),
-        ),
-      }),
+      inputSchema: setPreferredStoreInputSchema,
     },
     ({ storeId }) =>
       Effect.gen(function* () {
