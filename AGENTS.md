@@ -1,20 +1,8 @@
-After making changes, run `pnpm lint` and fix all errors. Run `pnpm check` (an alias for `pnpm run ci`) for [full validation](README.md#validate), about 15 seconds with Chromium cached. It generates Worker types, builds views and the Worker, checks lint, formatting and types, and runs Vitest and browser journeys. Fixtures cover Auth and Kroger. Live sign-in and real cart writes are untested.
+After making changes, run `pnpm lint` and fix all errors, then `pnpm check` for [full validation](README.md#validate) (about 15 seconds with Chromium cached). Fixtures cover Auth and Kroger; live sign-in and real cart writes are untested.
 
-## Views
-
-The views use `@shadcn/lint` and the Oxforge Tailwind preset in `.oxlintrc.json`. Use component variants and badge tones for appearance; keep `className` for layout. The config documents the spacing, carousel gutter and skeleton rounding contracts. `views/shared/ui/` owns its own styles and keeps its lint exclusion.
-
-## Scripts: native first
-
-Before adding a script file or a package script that runs one, use the first option that works: a flag of a tool the repo already uses; that tool's config (`cloudflare.config.ts`, `vite.views.config.ts`, `drizzle.config.ts`, `oxfmt.config.ts`, `pnpm-workspace.yaml`, `vitest.config.ts`); a maintained plugin; a one-line package.json script; a Vitest test for anything that asserts. A custom script is the last resort: its first comment says which option didn't work and why, and it has a test.
-
-## Code: libraries first
-
-Prefer a maintained library, starting with the ones already installed, over hand-written general-purpose code. Write custom code for domain logic and glue. A PR that adds a dependency says why.
-
-- Runtime validation → Effect Schema.
-- Kroger HTTP → Effect HttpClient with the generated API types.
-- D1 → Drizzle's Effect D1 driver; use @effect/sql-d1 batches when statements must commit together.
+- **Views:** use component variants and badge tones for appearance; keep `className` for layout. `.oxlintrc.json` documents the spacing, carousel gutter and skeleton rounding contracts. `views/shared/ui/` owns its own styles and keeps its lint exclusion.
+- **Scripts:** before adding a script, use a flag, config or maintained plugin of a tool already here, a one-line package.json script, or a Vitest test for anything that asserts. A custom script is the last resort: its first comment says which option didn't work and why, and it has a test.
+- **Libraries:** prefer a maintained library, starting with those installed, over hand-written general-purpose code. Write custom code for domain logic and glue. A PR that adds a dependency says why. Validation uses Effect Schema, Kroger HTTP uses Effect HttpClient with the generated API types, and D1 uses Drizzle's Effect driver; use `@effect/sql-d1` batches when statements must commit together.
 
 ## Tests
 
@@ -24,6 +12,6 @@ Prefer a maintained library, starting with the ones already installed, over hand
 
 ## Errors
 
-- Adapters return Effects: store ports return `StoreEffect`, Kroger clients `Effect<T, AppError>`. Typed failures are the tagged `AppError` classes in `src/errors.ts`; Promise or throwing code (`CartStore`, domain helpers) throws them directly.
-- Tools pipe store calls through `storage(op)` (`tryStorage` for a Promise API, `orAppError` for a custom message) and fail with the `AppError`; `registerTool` converts it with `toMcpError` at the MCP boundary.
-- An `AppError` message is model-facing: name the operation and the recovery step, and pass the raw exception or upstream payload as `cause`/`detail`. `toMcpError` logs and reports that diagnostic server-side.
+- Adapters return Effects that fail with the tagged `AppError` classes in `src/errors.ts`; Promise or throwing code throws them directly.
+- Tools pipe store calls through `storage(op)` (`tryStorage` for a Promise API, `orAppError` for a custom message). `registerTool` converts failures with `toMcpError` at the MCP boundary.
+- An `AppError` message is model-facing: name the operation and the recovery step, and pass the raw exception or upstream payload as `cause`/`detail`, which is logged server-side only.
