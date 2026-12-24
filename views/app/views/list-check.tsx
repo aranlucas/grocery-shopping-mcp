@@ -307,7 +307,7 @@ function AvailableSummary({ items }: AvailableSummaryProps) {
 }
 
 export function ListCheckView({ data, setData, app, canCallTools }: ListCheckViewProps) {
-  const { listId, modality } = data;
+  const { listId, modality, version } = data;
 
   // Each check starts clean: its items already include earlier swaps.
   const [accepted, setAccepted] = useResettableState(data, (): AcceptedSwaps => ({}));
@@ -344,6 +344,7 @@ export function ListCheckView({ data, setData, app, canCallTools }: ListCheckVie
       try {
         await swapShoppingListItem(app, {
           listId,
+          expectedVersion: version,
           itemId: item.id,
           replacesUpc: item.upc,
           upc: swap.upc,
@@ -355,7 +356,7 @@ export function ListCheckView({ data, setData, app, canCallTools }: ListCheckVie
         setSwapping(false);
       }
     },
-    [app, listId, setAccepted],
+    [app, listId, setAccepted, version],
   );
 
   const handleCheck = useCallback(async () => {

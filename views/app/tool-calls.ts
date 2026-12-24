@@ -12,6 +12,7 @@ import {
   callTool,
   parseToolResult,
 } from "../shared/types.js";
+import { ListChangedError } from "./list-changed-error.js";
 
 export type ProductShoppingListInput = {
   listName?: string;
@@ -218,6 +219,10 @@ export async function callForView(
   const result = await callTool(app, call);
 
   if (result.isError) {
+    if (cartResultError(result).code === "VERSION_CONFLICT") {
+      throw new ListChangedError();
+    }
+
     throw new Error(toolResultErrorMessage(result, fallback));
   }
 
@@ -301,6 +306,8 @@ export async function checkShoppingList(
 
 export type ListSwap = {
   listId: string;
+  /** The list version the check compared. */
+  expectedVersion?: number;
   itemId: string;
   replacesUpc?: string;
   upc: string;
@@ -311,17 +318,19 @@ export type ListSwap = {
 /** Replaces one item's product. The server refuses if the item no longer holds `replacesUpc`. */
 export async function swapShoppingListItem(
   app: Parameters<typeof callTool>[0],
-  { listId, ...change }: ListSwap,
+  { listId, expectedVersion, ...change }: ListSwap,
 ): Promise<void> {
   await callForView(
     app,
-    { name: "update_shopping_list", arguments: { listId, change: [change] } },
+    { name: "update_shopping_list", arguments: { listId, expectedVersion, change: [change] } },
     "Could not swap that item",
   );
 }
 
 export type ShoppingListItemEdit = {
   listId: string;
+  /** The list version on screen. A check-off is saved whatever the version. */
+  expectedVersion?: number;
   itemId: string;
   productName?: string;
   quantity?: number;
@@ -332,15 +341,17 @@ export type ShoppingListItemEdit = {
 
 export async function editShoppingListItem(
   app: Parameters<typeof callTool>[0],
-  { listId, itemId, remove, ...change }: ShoppingListItemEdit,
+  { listId, expectedVersion: shownVersion, itemId, remove, ...change }: ShoppingListItemEdit,
 ): Promise<ShoppingListContent> {
+  const expectedVersion = change.checked === undefined ? shownVersion : undefined;
+
   const data = await callForView(
     app,
     {
       name: "update_shopping_list",
       arguments: remove
-        ? { listId, remove: [itemId] }
-        : { listId, change: [{ itemId, ...change }] },
+        ? { listId, expectedVersion, remove: [itemId] }
+        : { listId, expectedVersion, change: [{ itemId, ...change }] },
     },
     "Could not update the list",
   );

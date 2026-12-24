@@ -13,7 +13,13 @@ import { Button } from "../../shared/ui/button";
 import { ActionButton, CartActionControl, SectionHeader } from "../../shared/components.js";
 import { useResettableState } from "../../shared/hooks.js";
 import { EmptyState } from "../../shared/status.js";
-import { checkShoppingList, editShoppingListItem, recordPurchase } from "../tool-calls.js";
+import {
+  checkShoppingList,
+  editShoppingListItem,
+  openShoppingList,
+  recordPurchase,
+} from "../tool-calls.js";
+import { ListChangedError } from "../list-changed-error.js";
 import { keyedShoppingItems } from "../shopping-item-keys.js";
 import { useCartAction } from "../use-cart-action.js";
 
@@ -66,7 +72,10 @@ function formatMoney(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-type ItemEdit = Omit<Parameters<typeof editShoppingListItem>[1], "listId" | "itemId">;
+type ItemEdit = Omit<
+  Parameters<typeof editShoppingListItem>[1],
+  "listId" | "itemId" | "expectedVersion"
+>;
 
 function applyItemEdit(
   list: ShoppingListContent,
@@ -281,6 +290,7 @@ function ShoppingListRows({ data, setData, app, canCallTools }: ShoppingListView
         const updated = await editShoppingListItem(app, {
           listId,
           itemId,
+          expectedVersion: data.version,
           ...edit,
         });
 
@@ -288,8 +298,13 @@ function ShoppingListRows({ data, setData, app, canCallTools }: ShoppingListView
           setData?.(updated);
         }
       } catch (error) {
+        const current =
+          error instanceof ListChangedError
+            ? await openShoppingList(app, listId).catch(() => data)
+            : data;
+
         if (generation === editSession.generation) {
-          setData?.(data);
+          setData?.(current);
         }
 
         throw error;

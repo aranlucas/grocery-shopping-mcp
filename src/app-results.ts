@@ -282,6 +282,7 @@ export const appPayloadSchemas = {
   check_shopping_list: Schema.Struct({
     listId: Schema.String,
     name: Schema.String,
+    version: Schema.optional(Schema.Finite),
     storeId: Schema.String,
     storeName: Schema.optional(Schema.String),
     modality: Schema.Literals(["PICKUP", "DELIVERY"]),
