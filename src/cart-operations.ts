@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
+import type { KrogerApi, KrogerRequestCounter } from "./services/kroger/request-limit.js";
+
 /**
  * A pending add whose outcome is unknown stays blocked until the shopper
  * confirms it is not in the Kroger cart. A Kroger write gives up after 10
@@ -46,6 +48,8 @@ export type CartClaimOptions = {
   confirmedNotAdded?: boolean;
 };
 
+type KrogerUsage = { day: string; count: number };
+
 export interface CartOperationStore {
   begin(key: string, fingerprint: string, options?: CartClaimOptions): Promise<CartClaim>;
   complete(key: string, attempt: string): Promise<boolean>;
@@ -76,8 +80,34 @@ export function cartListItems(items: readonly CartReceiptItem[]) {
  * same operationId, are a conflict. A pending add never expires into
  * permission to retry: only the shopper's "not added" confirmation releases
  * it, once it can no longer be in flight.
+ *
+ * It also counts the user's Kroger requests, because it is the one place that
+ * sees all of them. Rate Limiting bindings count per Cloudflare location and
+ * for at most a minute, so they cannot hold a daily limit.
  */
-export class CartOperations extends DurableObject<Env> implements CartOperationStore {
+export class CartOperations
+  extends DurableObject<Env>
+  implements CartOperationStore, KrogerRequestCounter
+{
+  async countKrogerRequest(api: KrogerApi, limit: number): Promise<boolean> {
+    // Journal keys are JSON arrays, so this name cannot be one.
+    const key = `kroger-requests:${api}`;
+    const day = new Date(Date.now()).toISOString().slice(0, 10);
+
+    return this.ctx.storage.transaction(async (txn) => {
+      const usage = await txn.get<KrogerUsage>(key);
+      const count = usage?.day === day ? usage.count : 0;
+
+      if (count >= limit) {
+        return false;
+      }
+
+      await txn.put(key, { day, count: count + 1 } satisfies KrogerUsage);
+
+      return true;
+    });
+  }
+
   async begin(
     key: string,
     fingerprint: string,
