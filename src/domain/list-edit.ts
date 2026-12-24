@@ -3,6 +3,7 @@ import { MAX_LIST_ITEMS } from "./shopping-schemas.js";
 import {
   hasValidPackageCount,
   PACKAGE_COUNT_MESSAGE,
+  type ListStatus,
   type ShoppingList,
   type ShoppingListItem,
   type ShoppingListItemPatch,
@@ -16,6 +17,9 @@ export interface ListEdit {
    */
   expectedVersion?: number;
   name?: string;
+  status?: ListStatus;
+  /** Moves the list: a household ID shares it, null makes it personal. */
+  householdId?: string | null;
   add?: ShoppingListItem[];
   /** `replacesUpc` applies the change only while the item still holds that product. */
   change?: Array<ShoppingListItemPatch & { itemId: string; replacesUpc?: string }>;
@@ -41,6 +45,21 @@ function sameItem(left: StoredShoppingListItem, right: StoredShoppingListItem) {
   );
 }
 
+/** Adding an item or checking one off cannot lose another member's work; the rest can. */
+function overwrites(edit: ListEdit) {
+  return (
+    edit.name !== undefined ||
+    edit.status !== undefined ||
+    edit.householdId !== undefined ||
+    Boolean(edit.remove?.length) ||
+    Boolean(
+      edit.change?.some(({ itemId: _itemId, checked: _checked, ...rest }) =>
+        Object.values(rest).some((value) => value !== undefined),
+      ),
+    )
+  );
+}
+
 /** Validate and apply the whole edit to one version of the list. */
 export function applyListEdit(list: ShoppingList, edit: ListEdit) {
   const version = list.version + 1;
@@ -54,9 +73,22 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
     }
   };
 
-  const renames = edit.name !== undefined && edit.name !== list.name;
+  const next = {
+    name: edit.name ?? list.name,
+    status: edit.status ?? list.status,
+    householdId: edit.householdId === undefined ? list.householdId : edit.householdId,
+  };
 
-  if (renames) {
+  const changesList =
+    next.name !== list.name || next.status !== list.status || next.householdId !== list.householdId;
+
+  if (list.householdId !== null && edit.expectedVersion === undefined && overwrites(edit)) {
+    throw validationError(
+      `This list is shared, so say which version you are editing: read get_shopping_list, then pass expectedVersion (now ${list.version}). Adding and checking off items work without it. Nothing was changed.`,
+    );
+  }
+
+  if (changesList) {
     requireCurrent("This list", list.version);
   }
 
@@ -152,8 +184,7 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
 
   return {
     // Storage writes this edit as the next version.
-    list: { ...list, name: edit.name ?? list.name, items: [...items, ...added], version },
-    renamed: renames,
+    list: { ...list, ...next, items: [...items, ...added], version },
     added,
     changed,
     removed: [...removed],

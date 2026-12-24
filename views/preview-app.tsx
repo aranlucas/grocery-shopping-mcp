@@ -273,6 +273,8 @@ const LISTS: ShoppingListsContent = {
       name: "Saturday brunch",
       itemCount: 3,
       updatedAt: "2026-09-18T09:00:00.000Z",
+      householdId: "preview-household",
+      householdName: "Maple Street",
     },
   ],
 };

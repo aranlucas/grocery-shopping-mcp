@@ -161,6 +161,8 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
               >`${JSON.stringify({ storeId: current.storeId, modality: current.modality })}`.as(
                 "fulfillment_json",
               ),
+              householdId: sql<string | null>`NULL`.as("household_id"),
+              status: sql<"active">`'active'`.as("status"),
             })
             .from(mealPlans)
             .where(

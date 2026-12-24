@@ -21,11 +21,14 @@ import {
   orderHistory,
   pantryItems,
   preferredStores,
+  households,
+  householdMembers,
   shoppingLists,
 } from "../db/schema.js";
+import { householdAccess, noHousehold } from "./household-access.js";
 import { applyListEdit, newListItems, type ListEdit } from "../domain/list-edit.js";
 
-import { notFoundError, storageError } from "../errors.js";
+import { forbiddenError, notFoundError, storageError } from "../errors.js";
 
 function nameKey(name: string): string {
   return name.trim().toLowerCase();
@@ -70,6 +73,8 @@ function listFromRow(row: typeof shoppingLists.$inferSelect): ShoppingList {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     version: row.version,
+    status: row.status,
+    householdId: row.householdId,
   };
 
   if (row.fulfillment) {
@@ -102,6 +107,11 @@ const writeThenRead = <T extends typeof pantryItems | typeof equipmentItems>(
 export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): ShoppingStore {
   const pantryOwner = eq(pantryItems.userId, userId);
   const equipmentOwner = eq(equipmentItems.userId, userId);
+
+  const access = householdAccess(db, userId);
+
+  const usable = (listId: string) =>
+    and(eq(shoppingLists.id, listId), access.canUse(shoppingLists));
 
   const getPantry = () =>
     Effect.gen(function* () {
@@ -212,14 +222,26 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
     );
 
   const getListRow = (listId: string) =>
-    db
-      .select()
-      .from(shoppingLists)
-      .where(and(eq(shoppingLists.id, listId), eq(shoppingLists.userId, userId)))
-      .get();
+    db.select().from(shoppingLists).where(usable(listId)).get();
 
   const editList = (listId: string, edit: ListEdit) =>
     Effect.gen(function* () {
+      const target = edit.householdId;
+
+      if (target) {
+        const member = yield* db
+          .select({ id: householdMembers.memberId })
+          .from(householdMembers)
+          .where(access.membership(target))
+          .get();
+
+        if (!member) {
+          return yield* Effect.fail(noHousehold(target));
+        }
+      }
+
+      let triedVersion: number | undefined;
+
       for (let attempt = 0; attempt < 5; attempt++) {
         // Each retry must read the version written by the preceding attempt.
         const row = yield* getListRow(listId);
@@ -228,25 +250,44 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
           return yield* Effect.fail(notFoundError(`No shopping list ${listId}.`));
         }
 
+        // Nobody else wrote in between, so the permission check refused the move.
+        if (row.version === triedVersion) {
+          return yield* Effect.fail(
+            forbiddenError(
+              "Only the person who made this list or an owner of its household can move it. Nothing was changed.",
+            ),
+          );
+        }
+
+        triedVersion = row.version;
+
         const changed = yield* Effect.try({
           try: () => applyListEdit(listFromRow(row), edit),
           catch: (cause) => cause,
         });
 
         const updatedAt = new Date().toISOString();
+        const moves = changed.list.householdId !== row.householdId;
 
         const updated = yield* db
           .update(shoppingLists)
           .set({
             name: changed.list.name,
             items: changed.list.items,
+            status: changed.list.status,
+            ...(moves && {
+              householdId: changed.list.householdId,
+              // A personal list belongs to whoever took it.
+              ...(changed.list.householdId === null && { userId }),
+            }),
             updatedAt,
             version: sql`${shoppingLists.version} + 1`,
           })
           .where(
             and(
-              eq(shoppingLists.id, listId),
-              eq(shoppingLists.userId, userId),
+              usable(listId),
+              moves ? access.canTakeAway(shoppingLists) : undefined,
+              moves ? access.canMoveTo(changed.list.householdId) : undefined,
               eq(shoppingLists.version, row.version),
             ),
           )
@@ -443,33 +484,58 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
         ),
     },
     shoppingList: {
-      create: ({ name, items }) =>
+      create: ({ name, items, householdId }) =>
         d1Query(
           Effect.gen(function* () {
             const id = `list_${crypto.randomUUID().replaceAll("-", "")}`;
             const createdAt = new Date().toISOString();
             const storedItems = newListItems(items);
-            yield* db
-              .insert(shoppingLists)
-              .values({
-                id,
-                userId,
-                name,
-                items: storedItems,
-                createdAt,
-                updatedAt: createdAt,
-                version: 1,
-              })
-              .run();
 
-            return {
+            const list: ShoppingList = {
               id,
               name,
               items: storedItems,
               createdAt,
               updatedAt: createdAt,
               version: 1,
+              status: "active",
+              householdId: householdId ?? null,
             };
+
+            if (householdId === undefined) {
+              yield* db
+                .insert(shoppingLists)
+                .values({ ...list, userId })
+                .run();
+
+              return list;
+            }
+
+            // The membership row is the source, so a non-member inserts nothing.
+            const inserted = yield* db
+              .insert(shoppingLists)
+              .select(
+                db
+                  .select({
+                    id: sql<string>`${id}`.as("id"),
+                    userId: householdMembers.userId,
+                    name: sql<string>`${name}`.as("name"),
+                    items: sql<typeof storedItems>`${JSON.stringify(storedItems)}`.as("items_json"),
+                    createdAt: sql<string>`${createdAt}`.as("created_at"),
+                    updatedAt: sql<string>`${createdAt}`.as("updated_at"),
+                    version: sql<number>`1`.as("version"),
+                    fulfillment: sql<null>`NULL`.as("fulfillment_json"),
+                    householdId: householdMembers.householdId,
+                    status: sql<"active">`'active'`.as("status"),
+                  })
+                  .from(householdMembers)
+                  .where(access.membership(householdId)),
+              )
+              .run();
+
+            return inserted.meta.changes === 1
+              ? list
+              : yield* Effect.fail(noHousehold(householdId));
           }),
         ),
       get: (listId) =>
@@ -480,7 +546,7 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
             return row ? listFromRow(row) : null;
           }),
         ),
-      list: () =>
+      list: ({ includeArchived = false } = {}) =>
         d1Query(
           Effect.gen(function* () {
             return yield* db
@@ -490,9 +556,18 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
                 itemCount: sql<number>`json_array_length(${shoppingLists.items})`,
                 version: shoppingLists.version,
                 updatedAt: shoppingLists.updatedAt,
+                status: shoppingLists.status,
+                householdId: shoppingLists.householdId,
+                householdName: households.name,
               })
               .from(shoppingLists)
-              .where(eq(shoppingLists.userId, userId))
+              .leftJoin(households, eq(households.id, shoppingLists.householdId))
+              .where(
+                and(
+                  access.canUse(shoppingLists),
+                  includeArchived ? undefined : eq(shoppingLists.status, "active"),
+                ),
+              )
               .orderBy(desc(shoppingLists.updatedAt))
               .all();
           }),
@@ -521,9 +596,17 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
           Effect.gen(function* () {
             const deleted = yield* db
               .delete(shoppingLists)
-              .where(and(eq(shoppingLists.id, listId), eq(shoppingLists.userId, userId)))
+              .where(and(eq(shoppingLists.id, listId), access.canTakeAway(shoppingLists)))
               .returning({ id: shoppingLists.id, name: shoppingLists.name })
               .get();
+
+            if (!deleted && (yield* getListRow(listId))) {
+              return yield* Effect.fail(
+                forbiddenError(
+                  "Only the person who made this list or an owner of its household can delete it. You can archive it with update_shopping_list status=archived.",
+                ),
+              );
+            }
 
             return deleted ?? null;
           }),

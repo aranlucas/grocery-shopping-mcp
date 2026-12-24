@@ -56,6 +56,10 @@ call check_shopping_list "{\"listId\":\"$LIST\"}"
 
 Expect `price_up`, `out_of_stock` with one swap that saves $0.80, and `needs_match`. After the swap, the second item is `available` and the others are unchanged. No cart write is logged.
 
+## Share a list
+
+`$STATE/partner-token` is a second linked shopper. As the shopper, create a household and an invite with `manage_household`, and a list with that `householdId`. The partner must get `NOT_FOUND` for the list before joining, open and edit it after, and get `NOT_FOUND` again as soon as the shopper removes them.
+
 ## Try to break the cart
 
 A cart write must never happen twice. `0000000000500` makes the stub accept the write and lose the reply.

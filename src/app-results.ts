@@ -112,6 +112,9 @@ const shoppingListSummarySchema = Schema.Struct({
   itemCount: Schema.Finite,
   version: Schema.optional(Schema.Finite),
   updatedAt: Schema.String,
+  status: Schema.optional(Schema.Literals(["active", "archived"])),
+  householdId: Schema.optional(Schema.NullOr(Schema.String)),
+  householdName: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const stockSchema = Schema.Literals(["high", "low"]);
@@ -273,6 +276,8 @@ export const appPayloadSchemas = {
     version: Schema.optional(Schema.Finite),
     createdAt: Schema.optional(Schema.String),
     updatedAt: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.Literals(["active", "archived"])),
+    householdId: Schema.optional(Schema.NullOr(Schema.String)),
     items: Schema.mutable(Schema.Array(shoppingListItemSchema)),
     actionDetail: Schema.optional(Schema.String),
     fulfillment: Schema.optional(

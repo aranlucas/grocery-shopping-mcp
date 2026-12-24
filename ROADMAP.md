@@ -12,7 +12,7 @@
 ## Later
 
 - **Shop by aisle:** sort a saved list by aisle at your preferred store.
-- **Share with my household:** invite another person to see and edit the same lists and plans.
+- **Share meal plans with my household:** lists can be shared; meal plans are still personal.
 
 ## Known bugs
 

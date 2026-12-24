@@ -60,6 +60,9 @@ export interface StoredShoppingListItem extends ShoppingListItem {
   changedInVersion?: number;
 }
 
+/** An archived list is kept but left out of the usual listing. */
+export type ListStatus = "active" | "archived";
+
 /** A list without its items, for pickers that only need to name the list. */
 export interface ShoppingListSummary {
   id: string;
@@ -67,6 +70,10 @@ export interface ShoppingListSummary {
   itemCount: number;
   version: number;
   updatedAt: string;
+  status: ListStatus;
+  /** Null for a personal list. */
+  householdId: string | null;
+  householdName: string | null;
 }
 
 /** Fields an edit may change. Omitted fields are left as they are. */
@@ -87,6 +94,9 @@ export interface ShoppingList {
   updatedAt: string;
   /** Increments on every edit; cart receipts are kept per version. */
   version: number;
+  status: ListStatus;
+  /** Null for a personal list; otherwise every member of the household shares it. */
+  householdId: string | null;
   /** A reviewed meal plan keeps its store and fulfillment choice when reopened. */
   fulfillment?: { storeId: string; modality: "PICKUP" | "DELIVERY" };
 }
