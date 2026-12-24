@@ -352,7 +352,13 @@ describe("check_shopping_list", () => {
     const saved = await read();
     expect(saved?.version).toBe(list.version + 1);
     expect(saved?.items).toEqual([
-      { ...list.items[0], upc: swap.upc, productName: swap.name, price: 3.59 },
+      {
+        ...list.items[0],
+        upc: swap.upc,
+        productName: swap.name,
+        price: 3.59,
+        changedInVersion: 2,
+      },
       list.items[1],
     ]);
 

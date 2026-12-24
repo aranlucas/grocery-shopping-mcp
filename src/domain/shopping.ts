@@ -56,6 +56,8 @@ export function hasValidPackageCount(item: Pick<ShoppingListItem, "upc" | "quant
 export interface StoredShoppingListItem extends ShoppingListItem {
   id: string;
   checked: boolean;
+  /** List version that last changed this item, so an edit can tell whether it is stale. */
+  changedInVersion?: number;
 }
 
 /** A list without its items, for pickers that only need to name the list. */
@@ -63,6 +65,7 @@ export interface ShoppingListSummary {
   id: string;
   name: string;
   itemCount: number;
+  version: number;
   updatedAt: string;
 }
 
@@ -81,6 +84,7 @@ export interface ShoppingList {
   name: string;
   items: StoredShoppingListItem[];
   createdAt: string;
+  updatedAt: string;
   /** Increments on every edit; cart receipts are kept per version. */
   version: number;
   /** A reviewed meal plan keeps its store and fulfillment choice when reopened. */

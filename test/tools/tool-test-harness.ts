@@ -29,20 +29,12 @@ import type {
   OrderRecord,
   PantryItem,
   PreferredLocation,
+  ShoppingList,
   ShoppingListItem,
-  StoredShoppingListItem,
 } from "@/domain/shopping.js";
 import { type TestToolHandler as ToolHandler, type TestToolConfig } from "@test/v2-tool-handler.js";
 
 type CreateShoppingListInput = { name: string; items: ShoppingListItem[] };
-
-type ShoppingListRecord = {
-  id: string;
-  name: string;
-  items: StoredShoppingListItem[];
-  createdAt: string;
-  version: number;
-};
 
 type AuthContext = {
   props: {
@@ -92,7 +84,7 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
   const equipmentItems: EquipmentItem[] = [];
   const orders: OrderRecord[] = [];
   const preferredLocations: PreferredLocation[] = [];
-  const createdLists: ShoppingListRecord[] = [];
+  const createdLists: ShoppingList[] = [];
 
   const requireList = (id: string) => {
     const list = createdLists.find((candidate) => candidate.id === id);
@@ -105,8 +97,15 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
   };
 
   const storage: TestStorage = {
-    updateInventory: async ({ addPantry, consumePantry, addEquipment, removeEquipment }) => {
-      await storage.pantry.add(addPantry);
+    updateInventory: async ({
+      addPantry,
+      setPantry,
+      consumePantry,
+      addEquipment,
+      removeEquipment,
+    }) => {
+      await storage.pantry.remove(setPantry.map((item) => item.productName));
+      await storage.pantry.add([...setPantry, ...addPantry]);
       await storage.pantry.consume(consumePantry);
       await storage.equipment.add(addEquipment);
       await storage.equipment.remove(removeEquipment);
@@ -194,7 +193,9 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
     },
     shoppingList: {
       create: async ({ name, items }: CreateShoppingListInput) => {
-        const record: ShoppingListRecord = {
+        const now = new Date().toISOString();
+
+        const record: ShoppingList = {
           id: `list_${crypto.randomUUID()}`,
           name,
           items: items.map((item) => ({
@@ -202,7 +203,8 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
             id: crypto.randomUUID(),
             checked: false,
           })),
-          createdAt: new Date().toISOString(),
+          createdAt: now,
+          updatedAt: now,
           version: 1,
         };
 
@@ -216,11 +218,13 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
           id: list.id,
           name: list.name,
           itemCount: list.items.length,
+          version: list.version,
           updatedAt: list.createdAt,
         })),
       edit: async (id, edit) => {
         const list = requireList(id);
         const result = applyListEdit(list, edit);
+        list.name = result.list.name;
         list.items = result.list.items;
         list.version = result.list.version;
 

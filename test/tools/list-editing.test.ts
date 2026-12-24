@@ -161,6 +161,7 @@ describe("shopping list editing tools", () => {
           id: "list-a",
           name: "Tuesday dinner",
           itemCount: 3,
+          version: 1,
           updatedAt: "2026-08-01T00:00:00Z",
         },
       ],
@@ -183,6 +184,7 @@ describe("shopping list editing tools", () => {
         name: "Tuesday dinner",
         items: [storedItem({ id: "item-7", productName: "Chili Onion Crunch" })],
         createdAt: "2026-08-01T00:00:00Z",
+        updatedAt: "2026-08-01T00:00:00Z",
         version: 1,
       }),
     });
@@ -371,6 +373,71 @@ describe("shopping list editing tools", () => {
       "Carrots",
       "Peas",
     ]);
+  });
+
+  it("renames a list and returns the version and times an app needs", async () => {
+    const { list, update, read } = await setupEdit([{ productName: "Milk", quantity: 1 }]);
+
+    const result = await update({ listId: list.id, name: "  Weekend  ", expectedVersion: 1 });
+
+    expect(await read()).toMatchObject({ name: "Weekend", version: 2, items: list.items });
+    expect(result.structuredContent).toMatchObject({
+      listId: list.id,
+      name: "Weekend",
+      version: 2,
+      createdAt: list.createdAt,
+      updatedAt: (await read())?.updatedAt,
+    });
+  });
+
+  it("refuses to overwrite an item someone else changed, and allows edits to other items", async () => {
+    const { list, update, read } = await setupEdit([
+      { productName: "Milk", quantity: 1 },
+      { productName: "Eggs", quantity: 1 },
+    ]);
+
+    const [milk, eggs] = list.items;
+    await update({ listId: list.id, change: [{ itemId: milk.id, quantity: 4 }] });
+
+    const stale = await update({
+      listId: list.id,
+      expectedVersion: list.version,
+      change: [
+        { itemId: eggs.id, quantity: 9 },
+        { itemId: milk.id, quantity: 2 },
+      ],
+    });
+
+    expect(stale.structuredContent).toMatchObject({
+      error: { code: "VERSION_CONFLICT", recovery: "reload" },
+    });
+
+    const refused = await Promise.all(
+      [{ remove: [milk.id] }, { name: "Mine" }].map((edit) =>
+        update({ listId: list.id, expectedVersion: list.version, ...edit }),
+      ),
+    );
+
+    for (const result of refused) {
+      expect(result.structuredContent).toMatchObject({ error: { code: "VERSION_CONFLICT" } });
+    }
+
+    expect(await read()).toMatchObject({
+      name: "Weekly",
+      version: 2,
+      items: [{ quantity: 4 }, { quantity: 1 }],
+    });
+
+    const other = {
+      listId: list.id,
+      expectedVersion: 1,
+      change: [{ itemId: eggs.id, quantity: 2 }],
+    };
+
+    expect((await update(other)).isError).toBe(false);
+    // A client that lost the reply can send the same edit again.
+    expect((await update(other)).isError).toBe(false);
+    expect((await read())?.items).toMatchObject([{ quantity: 4 }, { quantity: 2 }]);
   });
 
   it("accepts a fractional ingredient and rejects fractional packages before adding rows", async () => {

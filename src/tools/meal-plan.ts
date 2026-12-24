@@ -16,17 +16,15 @@ import type { MealPlanStore } from "../utils/d1-meal-plan-storage.js";
 import { getProps } from "../utils/request-identity.js";
 
 import { APP_VIEW_URI } from "../utils/view-resource.js";
-import { storeIdSchema } from "../domain/shopping-schemas.js";
+import { expectedVersionSchema, storeIdSchema } from "../domain/shopping-schemas.js";
 
 const planIdSchema = Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200));
 
-const expectedVersionSchema = Schema.Finite.check(Schema.isInt())
-  .check(Schema.isGreaterThan(0))
-  .pipe(
-    Schema.annotateEncoded({
-      description: "Version from the last get/update result; reload after a conflict.",
-    }),
-  );
+const planVersionSchema = expectedVersionSchema.pipe(
+  Schema.annotateEncoded({
+    description: "Version from the last get/update result; reload after a conflict.",
+  }),
+);
 
 export const createMealPlanInputSchema = Schema.Struct({
   name: Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
@@ -53,13 +51,13 @@ export const getMealPlanInputSchema = Schema.Struct({ planId: Schema.optional(pl
 
 export const updateMealPlanInputSchema = Schema.Struct({
   planId: planIdSchema,
-  expectedVersion: expectedVersionSchema,
+  expectedVersion: planVersionSchema,
   change: mealPlanChangeSchema,
 });
 
 export const prepareMealPlanInputSchema = Schema.Struct({
   planId: planIdSchema,
-  expectedVersion: expectedVersionSchema,
+  expectedVersion: planVersionSchema,
 });
 
 function planText(plan: MealPlan): string {

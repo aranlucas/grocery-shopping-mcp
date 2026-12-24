@@ -71,6 +71,8 @@ export interface OrderHistoryStore {
 
 export interface InventoryChanges {
   addPantry: PantryItem[];
+  /** Exact counts, applied before additions and removals. Zero removes the item. */
+  setPantry: PantryItem[];
   consumePantry: Array<{ name: string; quantity?: number }>;
   addEquipment: EquipmentItem[];
   removeEquipment: string[];

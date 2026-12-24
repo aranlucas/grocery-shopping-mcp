@@ -110,6 +110,7 @@ const shoppingListSummarySchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   itemCount: Schema.Finite,
+  version: Schema.optional(Schema.Finite),
   updatedAt: Schema.String,
 });
 
@@ -268,6 +269,10 @@ export const appPayloadSchemas = {
   create_shopping_list: Schema.Struct({
     listId: Schema.String,
     name: Schema.String,
+    /** Optional in the view only: results saved in a chat before these fields existed lack them. */
+    version: Schema.optional(Schema.Finite),
+    createdAt: Schema.optional(Schema.String),
+    updatedAt: Schema.optional(Schema.String),
     items: Schema.mutable(Schema.Array(shoppingListItemSchema)),
     actionDetail: Schema.optional(Schema.String),
     fulfillment: Schema.optional(

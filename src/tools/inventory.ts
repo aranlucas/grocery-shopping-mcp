@@ -52,6 +52,14 @@ const pantryRemoveSchema = Schema.Struct({
   ),
 });
 
+const pantrySetSchema = Schema.Struct({
+  name: pantryAddSchema.fields.name,
+  quantity: CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(
+    Schema.isLessThanOrEqualTo(999),
+  ),
+  expiresAt: pantryAddSchema.fields.expiresAt,
+});
+
 const equipmentAddSchema = Schema.Struct({
   name: Schema.Trim.check(Schema.isMinLength(1))
     .check(Schema.isMaxLength(200))
@@ -69,6 +77,15 @@ export const updateInventoryInputSchema = Schema.Struct({
           .check(Schema.isMinLength(1))
           .check(Schema.isMaxLength(MAX_INVENTORY_BATCH)),
       ).pipe(Schema.annotateEncoded({ description: "Food bought or found; increases quantity" })),
+      set: Schema.optional(
+        Schema.mutable(Schema.Array(pantrySetSchema))
+          .check(Schema.isMinLength(1))
+          .check(Schema.isMaxLength(MAX_INVENTORY_BATCH)),
+      ).pipe(
+        Schema.annotateEncoded({
+          description: 'Exact amount on hand now ("I have 3 eggs left"); 0 removes the item',
+        }),
+      ),
       remove: Schema.optional(
         Schema.mutable(Schema.Array(pantryRemoveSchema))
           .check(Schema.isMinLength(1))
@@ -102,12 +119,15 @@ export const updateInventoryInputSchema = Schema.Struct({
     (input) =>
       Boolean(
         input.pantry?.add ??
+        input.pantry?.set ??
         input.pantry?.remove ??
         input.equipment?.add ??
         input.equipment?.remove,
-      ) || "Pass pantry and/or equipment with add or remove items.",
+      ) || "Pass pantry and/or equipment with items to add, set (pantry only) or remove.",
   ),
 );
+
+type PantryEntry = (typeof pantrySetSchema)["Type"];
 
 function pantryResponse(text: string, items: PantryItem[], actionDetail: string) {
   return {
@@ -155,7 +175,7 @@ export function registerInventoryTools(
     {
       title: "Update Inventory",
       description:
-        "Update pantry and equipment together. Add food to increase stock. Remove food with a quantity to subtract that amount, or omit the quantity to remove it entirely.",
+        "Update pantry and equipment together. Add food to increase stock. Set food to record the exact amount on hand. Remove food with a quantity to subtract that amount, or omit the quantity to remove it entirely.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,
@@ -170,12 +190,15 @@ export function registerInventoryTools(
         yield* getProps;
         const now = new Date().toISOString();
 
-        const addPantry = (pantryChanges?.add ?? []).map(({ name, quantity, expiresAt }) => ({
+        const toPantryItem = ({ name, quantity, expiresAt }: PantryEntry) => ({
           productName: name,
           quantity,
           expiresAt,
           addedAt: now,
-        }));
+        });
+
+        const addPantry = (pantryChanges?.add ?? []).map(toPantryItem);
+        const setPantry = (pantryChanges?.set ?? []).map(toPantryItem);
 
         const consumePantry = pantryChanges?.remove ?? [];
 
@@ -189,6 +212,7 @@ export function registerInventoryTools(
 
         const updated = yield* updateInventory({
           addPantry,
+          setPantry,
           consumePantry,
           addEquipment,
           removeEquipment,
@@ -198,6 +222,7 @@ export function registerInventoryTools(
 
         const summary = [
           addPantry.length && `Added ${addPantry.length} pantry item(s).`,
+          setPantry.length && `Set ${setPantry.length} pantry quantity(s).`,
           consumePantry.length &&
             `Used or removed ${consumePantry.length - unmatchedPantry.length} pantry item(s).`,
           unmatchedPantry.length && `Not found in pantry: ${unmatchedPantry.join(", ")}.`,
@@ -207,7 +232,8 @@ export function registerInventoryTools(
           unmatchedEquipment.length && `Equipment not found: ${unmatchedEquipment.join(", ")}.`,
         ].filter(Boolean);
 
-        const pantryItems = addPantry.length || consumePantry.length ? updated.pantry : undefined;
+        const pantryItems =
+          addPantry.length || setPantry.length || consumePantry.length ? updated.pantry : undefined;
 
         const equipmentItems =
           addEquipment.length || removeEquipment.length ? updated.equipment : undefined;

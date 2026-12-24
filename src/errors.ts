@@ -41,6 +41,9 @@ export class MutationOutcomeUnknownError extends Data.TaggedError(
 /** A retry key already belongs to a different request; repeating the call cannot succeed. */
 export class ConflictError extends Data.TaggedError("ConflictError")<ErrorFields> {}
 
+/** The saved record changed after the caller read it; nothing was written. */
+export class VersionConflictError extends Data.TaggedError("VersionConflictError")<ErrorFields> {}
+
 export type AppError =
   | ApiError
   | AuthError
@@ -50,7 +53,8 @@ export type AppError =
   | NetworkError
   | InvalidResponseError
   | MutationOutcomeUnknownError
-  | ConflictError;
+  | ConflictError
+  | VersionConflictError;
 
 /** Stable wire codes reported to MCP clients in `structuredContent.error.code`. */
 const ERROR_CODES = {
@@ -63,6 +67,7 @@ const ERROR_CODES = {
   InvalidResponseError: "INVALID_RESPONSE",
   MutationOutcomeUnknownError: "MUTATION_OUTCOME_UNKNOWN",
   ConflictError: "CONFLICT",
+  VersionConflictError: "VERSION_CONFLICT",
 } as const satisfies Record<AppError["_tag"], string>;
 
 export type AppErrorCode = (typeof ERROR_CODES)[AppError["_tag"]];
@@ -81,6 +86,7 @@ const APP_ERRORS = [
   InvalidResponseError,
   MutationOutcomeUnknownError,
   ConflictError,
+  VersionConflictError,
 ];
 
 /** True for any typed failure, including one thrown through a Promise-based adapter. */
@@ -154,16 +160,21 @@ export const mutationOutcomeUnknown = (
 
 export const conflictError = (message: string): ConflictError => new ConflictError({ message });
 
+export const versionConflictError = (message: string): VersionConflictError =>
+  new VersionConflictError({ message });
+
 /** Actionable recovery metadata for MCP consumers, without upstream details. */
 export function errorRecovery(
   error: AppError,
-): "reconnect" | "retry_later" | "check_cart" | "correct_input" | "contact_support" {
+): "reconnect" | "retry_later" | "check_cart" | "reload" | "correct_input" | "contact_support" {
   switch (error._tag) {
     case "AuthError":
       return "reconnect";
     case "MutationOutcomeUnknownError":
     case "ConflictError":
       return "check_cart";
+    case "VersionConflictError":
+      return "reload";
     case "ValidationError":
     case "NotFoundError":
       return "correct_input";
@@ -249,6 +260,7 @@ export function errorDiagnostics(error: AppError): ErrorCause {
     case "NotFoundError":
     case "ValidationError":
     case "ConflictError":
+    case "VersionConflictError":
       return undefined;
   }
 }

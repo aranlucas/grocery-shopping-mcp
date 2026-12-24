@@ -55,6 +55,41 @@ describe("inventory and profile tools", () => {
     );
   });
 
+  it("sets an exact pantry amount without treating it as a purchase", async () => {
+    await ensureShoppingSchema();
+    const store = createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());
+    const storage = makeStorage();
+    storage.updateInventory = toPromises(store).updateInventory;
+    registerInventoryTools(makeContext(storage));
+    const update = getCapturedHandler("update_inventory");
+    await update({
+      pantry: {
+        add: [
+          { name: "Eggs", quantity: 12, expiresAt: "2027-01-10" },
+          { name: "Milk", quantity: 2 },
+        ],
+      },
+    });
+    const [eggs] = await toPromises(store).pantry.getAll();
+
+    const result = await update({
+      pantry: {
+        set: [
+          { name: "EGGS", quantity: 3 },
+          { name: "milk", quantity: 0 },
+          { name: "Rice", quantity: 0.5 },
+        ],
+      },
+    });
+
+    expect(result.text).toContain("Set 3 pantry quantity(s).");
+    const pantry = await toPromises(store).pantry.getAll();
+    expect(pantry.toSorted((a, b) => a.productName.localeCompare(b.productName))).toEqual([
+      { ...eggs, quantity: 3 },
+      expect.objectContaining({ productName: "Rice", quantity: 0.5 }),
+    ]);
+  });
+
   it("counts only matched removals and names missing food and equipment", async () => {
     await ensureShoppingSchema();
     const store = createD1ShoppingStore(await openTestShoppingDatabase(), crypto.randomUUID());

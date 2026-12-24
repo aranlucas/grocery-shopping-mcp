@@ -68,6 +68,7 @@ function listFromRow(row: typeof shoppingLists.$inferSelect): ShoppingList {
     name: row.name,
     items: row.items,
     createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
     version: row.version,
   };
 
@@ -132,6 +133,37 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
             expiresAt: sql`COALESCE(excluded.expires_at, ${pantryItems.expiresAt})`,
           },
         }),
+    );
+
+  /** A correction, not a purchase: a known item keeps its added date, and its expiry unless given. */
+  const setPantry = (entries: InventoryChanges["setPantry"]) =>
+    entries.map((item): BatchQuery =>
+      item.quantity === 0
+        ? db
+            .delete(pantryItems)
+            .where(
+              and(
+                eq(pantryItems.userId, userId),
+                eq(pantryItems.nameKey, nameKey(item.productName)),
+              ),
+            )
+        : db
+            .insert(pantryItems)
+            .values({
+              userId,
+              nameKey: nameKey(item.productName),
+              productName: item.productName,
+              quantity: item.quantity,
+              addedAt: item.addedAt,
+              expiresAt: item.expiresAt ?? null,
+            })
+            .onConflictDoUpdate({
+              target: [pantryItems.userId, pantryItems.nameKey],
+              set: {
+                quantity: item.quantity,
+                expiresAt: sql`COALESCE(excluded.expires_at, ${pantryItems.expiresAt})`,
+              },
+            }),
     );
 
   const consumePantry = (item: InventoryChanges["consumePantry"][number]): BatchQuery[] => {
@@ -201,11 +233,14 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
           catch: (cause) => cause,
         });
 
+        const updatedAt = new Date().toISOString();
+
         const updated = yield* db
           .update(shoppingLists)
           .set({
+            name: changed.list.name,
             items: changed.list.items,
-            updatedAt: new Date().toISOString(),
+            updatedAt,
             version: sql`${shoppingLists.version} + 1`,
           })
           .where(
@@ -218,7 +253,7 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
           .run();
 
         if (updated.meta.changes === 1) {
-          return changed;
+          return { ...changed, list: { ...changed.list, updatedAt } };
         }
       }
 
@@ -244,7 +279,10 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
     updateInventory: (changes) =>
       d1Query(
         Effect.gen(function* () {
-          const writes: BatchQuery[] = addPantry(changes.addPantry);
+          const writes: BatchQuery[] = [
+            ...setPantry(changes.setPantry),
+            ...addPantry(changes.addPantry),
+          ];
 
           // Only the first statement reports a match. A depleted row also gets cleaned up.
           const pantryIndexes = changes.consumePantry.map((item) => {
@@ -424,7 +462,14 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
               })
               .run();
 
-            return { id, name, items: storedItems, createdAt, version: 1 };
+            return {
+              id,
+              name,
+              items: storedItems,
+              createdAt,
+              updatedAt: createdAt,
+              version: 1,
+            };
           }),
         ),
       get: (listId) =>
@@ -443,6 +488,7 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
                 id: shoppingLists.id,
                 name: shoppingLists.name,
                 itemCount: sql<number>`json_array_length(${shoppingLists.items})`,
+                version: shoppingLists.version,
                 updatedAt: shoppingLists.updatedAt,
               })
               .from(shoppingLists)
