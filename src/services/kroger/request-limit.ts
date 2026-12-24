@@ -22,16 +22,16 @@ export interface KrogerRequestCounter {
 /** Succeeds when the shopper may send one more request to this API. */
 export type KrogerRequestLimiter = (api: KrogerApi) => Effect.Effect<void, AppError>;
 
-const COUNTER_TIMEOUT_MS = 1000;
-
-/** Protects a shared quota, so a counter that is down must not stop shopping. */
+/**
+ * Protects a shared quota, so a counter that fails must not stop shopping. A slow one is
+ * waited for, within the request's deadline: a burst slows its own count.
+ */
 export function createKrogerRequestLimiter(
   counter: KrogerRequestCounter,
   limits: RequestLimits = DAILY_REQUEST_LIMITS,
 ): KrogerRequestLimiter {
   return (api) =>
     Effect.tryPromise(() => counter.countKrogerRequest(api, limits[api])).pipe(
-      Effect.timeout(COUNTER_TIMEOUT_MS),
       Effect.catch((error) =>
         Effect.sync(() => {
           console.warn("Kroger request was not counted:", error);

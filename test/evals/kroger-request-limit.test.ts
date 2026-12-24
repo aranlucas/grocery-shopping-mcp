@@ -9,7 +9,7 @@ import {
 import { call, person, refusal } from "@test/evals/people.js";
 import { AUTH_ISSUER } from "@/auth-issuer.js";
 import { authIdentity } from "@/services/better-auth.js";
-import { DAILY_REQUEST_LIMITS } from "@/services/kroger/request-limit.js";
+import { DAILY_REQUEST_LIMITS, type KrogerApi } from "@/services/kroger/request-limit.js";
 
 let kroger: KrogerFetchStub;
 
@@ -21,33 +21,32 @@ afterEach(() => {
   kroger.restore();
 });
 
-/** Kroger's reported Products quota is 10,000 requests a day for the whole app. */
-const APP_PRODUCT_QUOTA = 10_000;
-
 function productRequests() {
   return vi
     .mocked(fetch)
     .mock.calls.filter(([input]) => new Request(input).url.includes("/v1/products")).length;
 }
 
-it("stops one shopper far below the app's quota and keeps serving another", async () => {
+/** Counts requests as if the shopper had already sent them today, leaving `left` of them. */
+async function useUp(subject: string, api: KrogerApi, left = 0) {
+  const usage = exports.CartOperations.getByName(authIdentity(AUTH_ISSUER, subject).id);
+  const limit = DAILY_REQUEST_LIMITS[api];
+
+  await Promise.all(
+    Array.from({ length: limit - left }, () => usage.countKrogerRequest(api, limit)),
+  );
+}
+
+it("stops one shopper at the daily limit and keeps serving another", async () => {
   const heavy = await person("heavy");
   const other = await person("other");
+  await useUp(heavy.subject, "products", 4);
 
-  // Ten new terms per call, so no answer comes from the cache.
-  await Promise.all(
-    Array.from({ length: 105 }, (_, page) =>
-      heavy.client.callTool({
-        name: "search_products",
-        arguments: {
-          storeId: DEFAULT_STORE_ID,
-          terms: Array.from({ length: 10 }, (_unused, index) => `food ${page} ${index}`),
-        },
-      }),
-    ),
-  );
-
-  expect(productRequests()).toBeLessThanOrEqual(APP_PRODUCT_QUOTA / 10);
+  await call(heavy.client, "search_products", {
+    storeId: DEFAULT_STORE_ID,
+    terms: ["one", "two", "three", "four", "five", "six"],
+  });
+  expect(productRequests()).toBe(4);
 
   const refused = await heavy.client.callTool({
     name: "search_products",
@@ -65,14 +64,11 @@ it("stops one shopper far below the app's quota and keeps serving another", asyn
     storeId: DEFAULT_STORE_ID,
     terms: ["something new"],
   });
-}, 30_000);
+});
 
 it("leaves a refused cart add free to retry, because nothing reached the cart", async () => {
   const { subject, client } = await person("cart");
-  const usage = exports.CartOperations.getByName(authIdentity(AUTH_ISSUER, subject).id);
-  const limit = DAILY_REQUEST_LIMITS.cart;
-
-  await Promise.all(Array.from({ length: limit }, () => usage.countKrogerRequest("cart", limit)));
+  await useUp(subject, "cart");
 
   const add = {
     storeId: DEFAULT_STORE_ID,

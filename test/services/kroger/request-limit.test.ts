@@ -119,6 +119,19 @@ describe("daily Kroger request limit", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("waits for a slow count, so a burst cannot outrun its own limit", async () => {
+    const { search, sent } = shopper(ok, {
+      countKrogerRequest: async () => {
+        await scheduler.wait(1500);
+
+        return false;
+      },
+    });
+
+    expect(failures([await search("milk")])).toHaveLength(1);
+    expect(sent).toEqual([]);
+  });
+
   it("keeps shopping available when requests cannot be counted", async () => {
     vi.spyOn(console, "warn").mockReturnValue();
 
