@@ -18,9 +18,11 @@ import { registerListCheckTools } from "./tools/list-check.js";
 import { registerLocationTools } from "./tools/location.js";
 import { registerMealPlanTools } from "./tools/meal-plan.js";
 import { createD1HouseholdStore } from "./utils/d1-household-storage.js";
+import { createD1RecipeStore } from "./utils/d1-recipe-storage.js";
 import { createD1MealPlanStore } from "./utils/d1-meal-plan-storage.js";
 import { registerOrderTools } from "./tools/orders.js";
 import { registerProductTools } from "./tools/product.js";
+import { registerRecipeTools } from "./tools/recipes.js";
 import { registerShopTools } from "./tools/shop.js";
 import { registerShoppingListTools } from "./tools/shopping-list.js";
 import { registerWeeklyDealsTools } from "./tools/weekly-deals.js";
@@ -37,7 +39,7 @@ export const SERVER_INFO = {
 
 export const SERVER_OPTIONS = {
   instructions:
-    "Use the preferred store. If unset, ask for a ZIP code, then use search_stores and set_preferred_store. Find options with shop_for_items and refine with search_products. Save selected UPCs and package counts. Report unmatched items. Before a cart add, run check_shopping_list; apply only swaps the shopper picks. Delete lists only on request. Households share lists; pass expectedVersion when editing one. Before meal planning, read get_shopping_profile. Confirm pantry units and purchase quantities. Get approval to prepare_meal_plan and separate approval for add_shopping_list_to_cart. Keep the reviewed store and modality.",
+    "Use the preferred store. If unset, ask for a ZIP code, then use search_stores and set_preferred_store. Find options with shop_for_items and refine with search_products. Save selected UPCs and package counts. Report unmatched items. Before a cart add, run check_shopping_list; apply only swaps the shopper picks. Delete lists only on request. Households share lists and recipes; pass expectedVersion when editing one. Before meal planning, read get_shopping_profile. Confirm pantry units and purchase quantities. Get approval to prepare_meal_plan and separate approval for add_shopping_list_to_cart. Keep the reviewed store and modality.",
 } as const;
 
 export type ShoppingRequest = { props: Props; clientId: string; signal: AbortSignal };
@@ -78,6 +80,7 @@ export function buildServer(
       shoppingList,
     });
     registerHouseholdTools(server, createD1HouseholdStore(db, userId));
+    registerRecipeTools(server, createD1RecipeStore(db, userId));
     registerInventoryTools(server, {
       updateInventory: shoppingStore.updateInventory,
       loadWeeklyDeals,

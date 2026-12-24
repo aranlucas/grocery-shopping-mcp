@@ -153,7 +153,7 @@ export function registerHouseholdTools(server: McpRegistration, households: Hous
     {
       title: "Get Households",
       description:
-        "Lists the households the shopper shares groceries with: members, the shopper's role, and, for owners, working invite codes. Use a `householdId` to share lists.",
+        "Lists the households the shopper shares groceries with: members, the shopper's role, and, for owners, working invite codes. Use a `householdId` to share lists and recipes.",
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,

@@ -12,10 +12,12 @@ import { registerListCheckTools } from "@/tools/list-check.js";
 import { registerLocationTools } from "@/tools/location.js";
 import { registerMealPlanTools } from "@/tools/meal-plan.js";
 import { createD1HouseholdStore } from "@/utils/d1-household-storage.js";
+import { createD1RecipeStore } from "@/utils/d1-recipe-storage.js";
 import { createD1MealPlanStore } from "@/utils/d1-meal-plan-storage.js";
 import { openTestShoppingDatabase } from "@test/d1-schema.js";
 import { registerOrderTools } from "@/tools/orders.js";
 import { registerProductTools } from "@/tools/product.js";
+import { registerRecipeTools } from "@/tools/recipes.js";
 import { registerShopTools } from "@/tools/shop.js";
 import { registerShoppingListTools } from "@/tools/shopping-list.js";
 import { registerWeeklyDealsTools } from "@/tools/weekly-deals.js";
@@ -55,6 +57,10 @@ async function registerAllTools() {
     deps.server,
     createD1HouseholdStore(await openTestShoppingDatabase(), "contract-user"),
   );
+  registerRecipeTools(
+    deps.server,
+    createD1RecipeStore(await openTestShoppingDatabase(), "contract-user"),
+  );
   registerProductTools(deps.server, deps);
   registerInventoryTools(deps.server, deps);
   registerOrderTools(deps.server, deps);
@@ -87,12 +93,14 @@ describe("MCP agent contract", () => {
       "delete_shopping_list",
       "get_households",
       "get_meal_plan",
+      "get_recipes",
       "get_shopping_list",
       "get_shopping_profile",
       "get_weekly_deals",
       "manage_household",
       "prepare_meal_plan",
       "record_order",
+      "save_recipe",
       "search_products",
       "search_stores",
       "set_preferred_store",
@@ -171,6 +179,7 @@ describe("MCP agent contract", () => {
     for (const name of [
       "check_shopping_list",
       "get_households",
+      "get_recipes",
       "get_shopping_list",
       "get_shopping_profile",
       "get_weekly_deals",
@@ -184,6 +193,7 @@ describe("MCP agent contract", () => {
     for (const name of [
       "delete_shopping_list",
       "manage_household",
+      "save_recipe",
       "update_inventory",
       "update_shopping_list",
     ]) {
@@ -196,6 +206,7 @@ describe("MCP agent contract", () => {
     for (const name of [
       "check_shopping_list",
       "get_households",
+      "get_recipes",
       "get_shopping_list",
       "get_shopping_profile",
       "search_products",

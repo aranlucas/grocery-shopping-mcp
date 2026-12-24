@@ -6,7 +6,13 @@ import {
   type BatchQuery,
   type ShoppingDatabase,
 } from "../db/effect-d1.js";
-import { householdInvites, householdMembers, households, shoppingLists } from "../db/schema.js";
+import {
+  householdInvites,
+  householdMembers,
+  households,
+  recipes,
+  shoppingLists,
+} from "../db/schema.js";
 import { newInviteCode, type Household } from "../domain/household.js";
 import { noHousehold } from "./household-access.js";
 import { forbiddenError, notFoundError, validationError } from "../errors.js";
@@ -315,11 +321,15 @@ export function createD1HouseholdStore(db: ShoppingDatabase, userId: string) {
     );
 
   const holdsNothing = (householdId: string) =>
-    notExists(
-      db
-        .select({ present: sql`1` })
-        .from(shoppingLists)
-        .where(eq(shoppingLists.householdId, householdId)),
+    and(
+      ...[shoppingLists, recipes].map((table) =>
+        notExists(
+          db
+            .select({ present: sql`1` })
+            .from(table)
+            .where(eq(table.householdId, householdId)),
+        ),
+      ),
     );
 
   const leave = (householdId: string) =>
@@ -361,7 +371,7 @@ export function createD1HouseholdStore(db: ShoppingDatabase, userId: string) {
       if (left.length === 0) {
         return yield* Effect.fail(
           validationError(
-            `You are the last member of "${household.name}" and it still has shared lists, which nobody could open once you leave. Make them personal or delete them, archived ones included, then leave.`,
+            `You are the last member of "${household.name}" and it still has shared lists or recipes, which nobody could open once you leave. Make them personal, archived ones included, or delete the lists. Then leave.`,
           ),
         );
       }

@@ -1,5 +1,6 @@
 import { index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+import type { RecipeContent, RecipeStatus } from "../domain/recipe.js";
 import type { MealPlanDraft } from "../domain/meal-plan.js";
 import type { OrderRecord, ShoppingList, StoredShoppingListItem } from "../domain/shopping.js";
 
@@ -112,6 +113,27 @@ export const mealPlans = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [index("meal_plans_user_updated").on(table.userId, table.updatedAt)],
+);
+
+export const recipes = sqliteTable(
+  "recipes",
+  {
+    id: text("id").primaryKey(),
+    /** Who saved the recipe. A household recipe belongs to its members, not to this user. */
+    userId: text("user_id").notNull(),
+    /** Null for a personal recipe. */
+    householdId: text("household_id").references(() => households.id),
+    title: text("title").notNull(),
+    content: text("content_json", { mode: "json" }).$type<RecipeContent>().notNull(),
+    status: text("status").$type<RecipeStatus>().notNull().default("active"),
+    version: integer("version").notNull().default(1),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("recipes_user_updated").on(table.userId, table.updatedAt),
+    index("recipes_household_updated").on(table.householdId, table.updatedAt),
+  ],
 );
 
 export const orderHistory = sqliteTable(
