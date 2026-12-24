@@ -20,6 +20,50 @@ import { storeIdSchema } from "../domain/shopping-schemas.js";
 const NO_STORE_NOTICE =
   "No preferred store is set, so prices and availability are not for a specific store, and cart adds will fail. Use search_stores and set_preferred_store first when the user wants to buy.";
 
+const searchProductsInputSchema = strictStruct({
+  terms: Schema.mutable(
+    Schema.Array(Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(100))).annotate({
+      message: 'Pass terms as a JSON array of strings. Example: {"terms":["milk"]}',
+    }),
+  )
+    .check(Schema.isMinLength(1, { message: "At least one search term is required" }))
+    .check(
+      Schema.isMaxLength(MAX_CATALOG_REQUESTS, {
+        message: `Maximum ${MAX_CATALOG_REQUESTS} product requests per call.`,
+      }),
+    )
+    .check(
+      Schema.makeFilter(
+        (terms) =>
+          terms.filter((term) => !isUpcTerm(term)).length <= MAX_TEXT_TERMS ||
+          `Maximum ${MAX_TEXT_TERMS} text search terms per call (UPC terms don't count).`,
+      ),
+    )
+    .pipe(
+      Schema.annotateEncoded({
+        description:
+          'Required JSON array of product names and/or exact UPCs. Single item: ["milk"]. Multiple items: ["milk","bread"]. Exact UPC: ["0001111041700"].',
+      }),
+    ),
+  storeId: Schema.optional(storeIdSchema).pipe(
+    Schema.annotateEncoded({
+      description: "8-character storeId from search_stores; defaults to the preferred store",
+    }),
+  ),
+  limitPerTerm: CoercedNumber.check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(1))
+    .check(Schema.isLessThanOrEqualTo(10))
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 5)))
+    .pipe(Schema.annotateEncoded({ description: "Max products per text term (1-10)" })),
+  includeLocation: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultType(Effect.sync(() => false)),
+  ).pipe(
+    Schema.annotateEncoded({
+      description: "Include aisle and shelf for each product, for shopping in the store",
+    }),
+  ),
+});
+
 export type ProductToolDependencies = {
   productService: Pick<ProductService, "resolveProducts">;
   preferredLocation: PreferredLocationStore;
@@ -43,51 +87,7 @@ export function registerProductTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: strictStruct({
-        terms: Schema.mutable(
-          Schema.Array(
-            Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(100)),
-          ).annotate({
-            message: 'Pass terms as a JSON array of strings. Example: {"terms":["milk"]}',
-          }),
-        )
-          .check(Schema.isMinLength(1, { message: "At least one search term is required" }))
-          .check(
-            Schema.isMaxLength(MAX_CATALOG_REQUESTS, {
-              message: `Maximum ${MAX_CATALOG_REQUESTS} product requests per call.`,
-            }),
-          )
-          .check(
-            Schema.makeFilter(
-              (terms) =>
-                terms.filter((term) => !isUpcTerm(term)).length <= MAX_TEXT_TERMS ||
-                `Maximum ${MAX_TEXT_TERMS} text search terms per call (UPC terms don't count).`,
-            ),
-          )
-          .pipe(
-            Schema.annotateEncoded({
-              description:
-                'Required JSON array of product names and/or exact UPCs. Single item: ["milk"]. Multiple items: ["milk","bread"]. Exact UPC: ["0001111041700"].',
-            }),
-          ),
-        storeId: Schema.optional(storeIdSchema).pipe(
-          Schema.annotateEncoded({
-            description: "8-character storeId from search_stores; defaults to the preferred store",
-          }),
-        ),
-        limitPerTerm: CoercedNumber.check(Schema.isInt())
-          .check(Schema.isGreaterThanOrEqualTo(1))
-          .check(Schema.isLessThanOrEqualTo(10))
-          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 5)))
-          .pipe(Schema.annotateEncoded({ description: "Max products per text term (1-10)" })),
-        includeLocation: Schema.Boolean.pipe(
-          Schema.withDecodingDefaultType(Effect.sync(() => false)),
-        ).pipe(
-          Schema.annotateEncoded({
-            description: "Include aisle and shelf for each product, for shopping in the store",
-          }),
-        ),
-      }),
+      inputSchema: searchProductsInputSchema,
     },
     ({ terms, storeId, limitPerTerm, includeLocation }, requestContext) =>
       Effect.gen(function* () {

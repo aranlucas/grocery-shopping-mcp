@@ -94,7 +94,27 @@ function describeOptionalFields(json: Schema.Json): Schema.Json {
   };
 }
 
+const toolJsonSchemas = new WeakMap<Schema.Constraint, ReturnType<typeof convertToolSchema>>();
+
+/**
+ * The published JSON Schema for a tool's input. Every MCP request registers all tools, and this
+ * conversion was most of that cost, so it runs once per schema. Declare tool schemas at module
+ * scope: one created during registration is converted again on every request.
+ */
 export function toolJsonSchema(schema: Schema.Constraint) {
+  const known = toolJsonSchemas.get(schema);
+
+  if (known) {
+    return known;
+  }
+
+  const converted = convertToolSchema(schema);
+  toolJsonSchemas.set(schema, converted);
+
+  return converted;
+}
+
+function convertToolSchema(schema: Schema.Constraint) {
   const { schema: json, definitions } = Schema.toJsonSchemaDocument(schema, {
     includeAnnotationKey: (key) => key === "additionalProperties",
   });

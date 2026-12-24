@@ -18,6 +18,30 @@ import { formatWeeklyDealsMarkdown } from "../utils/format-response.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
 
+const getWeeklyDealsInputSchema = Schema.Struct({
+  storeId: Schema.optional(storeIdSchema).pipe(
+    Schema.annotateEncoded({
+      description: "8-character storeId from search_stores. Uses your preferred store if omitted.",
+    }),
+  ),
+  category: Schema.optional(Schema.Literals(DEAL_CATEGORIES)).pipe(
+    Schema.annotateEncoded({ description: "Only deals in this department" }),
+  ),
+  limit: CoercedNumber.check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(1))
+    .check(Schema.isLessThanOrEqualTo(50))
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 15)))
+    .pipe(Schema.annotateEncoded({ description: "Number of deals per page (1-50)" })),
+  offset: CoercedNumber.check(Schema.isInt())
+    .check(Schema.isGreaterThanOrEqualTo(0))
+    .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 0)))
+    .pipe(
+      Schema.annotateEncoded({
+        description: "Deals to skip; pass the nextOffset from the previous page",
+      }),
+    ),
+});
+
 export type WeeklyDealsToolDependencies = {
   loadWeeklyDeals: WeeklyDealsLoader;
 };
@@ -40,30 +64,7 @@ export function registerWeeklyDealsTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: Schema.Struct({
-        storeId: Schema.optional(storeIdSchema).pipe(
-          Schema.annotateEncoded({
-            description:
-              "8-character storeId from search_stores. Uses your preferred store if omitted.",
-          }),
-        ),
-        category: Schema.optional(Schema.Literals(DEAL_CATEGORIES)).pipe(
-          Schema.annotateEncoded({ description: "Only deals in this department" }),
-        ),
-        limit: CoercedNumber.check(Schema.isInt())
-          .check(Schema.isGreaterThanOrEqualTo(1))
-          .check(Schema.isLessThanOrEqualTo(50))
-          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 15)))
-          .pipe(Schema.annotateEncoded({ description: "Number of deals per page (1-50)" })),
-        offset: CoercedNumber.check(Schema.isInt())
-          .check(Schema.isGreaterThanOrEqualTo(0))
-          .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 0)))
-          .pipe(
-            Schema.annotateEncoded({
-              description: "Deals to skip; pass the nextOffset from the previous page",
-            }),
-          ),
-      }),
+      inputSchema: getWeeklyDealsInputSchema,
     },
     ({ storeId, category, limit, offset }, requestContext) =>
       Effect.gen(function* () {

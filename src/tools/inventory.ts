@@ -149,6 +149,17 @@ function equipmentResponse(text: string, items: EquipmentItem[], actionDetail: s
   };
 }
 
+const getShoppingProfileInputSchema = Schema.Struct({
+  includeWeeklyDeals: coercedBooleanSchema
+    .pipe(Schema.withDecodingDefaultType(Effect.succeed(false)))
+    .pipe(Schema.annotateEncoded({ description: "Also include up to 10 of this week's deals" })),
+  storeId: Schema.optional(storeIdSchema).pipe(
+    Schema.annotateEncoded({
+      description: "Store for weekly deals; defaults to the preferred store",
+    }),
+  ),
+});
+
 export type InventoryToolDependencies = {
   updateInventory: ShoppingStore["updateInventory"];
   loadWeeklyDeals: WeeklyDealsLoader;
@@ -270,18 +281,7 @@ export function registerInventoryTools(
         idempotentHint: true,
         openWorldHint: true,
       },
-      inputSchema: Schema.Struct({
-        includeWeeklyDeals: coercedBooleanSchema
-          .pipe(Schema.withDecodingDefaultType(Effect.succeed(false)))
-          .pipe(
-            Schema.annotateEncoded({ description: "Also include up to 10 of this week's deals" }),
-          ),
-        storeId: Schema.optional(storeIdSchema).pipe(
-          Schema.annotateEncoded({
-            description: "Store for weekly deals; defaults to the preferred store",
-          }),
-        ),
-      }),
+      inputSchema: getShoppingProfileInputSchema,
     },
     ({ includeWeeklyDeals, storeId }) =>
       Effect.gen(function* () {
