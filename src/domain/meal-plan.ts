@@ -198,12 +198,16 @@ function parseDomain<Output, Input>(schema: Schema.Codec<Output, Input>, input: 
   return result.success;
 }
 
+function ingredientKey({ name, unit }: Meal["ingredients"][number]): string {
+  return JSON.stringify([name.toLowerCase(), unit.toLowerCase()]);
+}
+
 function addIngredient(
   ingredients: Map<string, MealPlanIngredient>,
   meal: Meal,
   ingredient: Meal["ingredients"][number],
 ): void {
-  const key = JSON.stringify([ingredient.name.toLowerCase(), ingredient.unit.toLowerCase()]);
+  const key = ingredientKey(ingredient);
 
   // Even a subnormal positive input must not become a zero requirement when scaled down.
   const quantity = preciseQuantity(
@@ -356,14 +360,22 @@ function changeDraft(draft: MealPlanDraft, change: MealPlanChange): MealPlanDraf
   }
 }
 
+/** Drops decisions for ingredients no meal needs, so one that returns is reviewed again. */
+function withCurrentDecisions(draft: MealPlanDraft): MealPlanDraft {
+  const needed = new Set(draft.meals.flatMap((meal) => meal.ingredients.map(ingredientKey)));
+
+  return { ...draft, decisions: draft.decisions.filter(({ key }) => needed.has(key)) };
+}
+
 export function applyMealPlanChange(
   draft: MealPlanDraft,
   change: (typeof mealPlanChangeSchema)["Encoded"],
 ): MealPlanDraft {
-  const current = parseDomain(mealPlanDraftSchema, draft);
+  // Plans saved before removals dropped decisions may still hold some.
+  const current = withCurrentDecisions(parseDomain(mealPlanDraftSchema, draft));
   const parsedChange = parseDomain(mealPlanChangeSchema, change);
 
-  return parseDomain(mealPlanDraftSchema, changeDraft(current, parsedChange));
+  return parseDomain(mealPlanDraftSchema, withCurrentDecisions(changeDraft(current, parsedChange)));
 }
 
 function addPurchase(items: Map<string, ShoppingListItem>, decision: MealPlanDecision): void {
