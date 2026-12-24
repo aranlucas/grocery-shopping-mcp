@@ -57,12 +57,13 @@ Prices are estimates, and product data can be up to 10 minutes old. Deal prices 
 
 ## Deploy
 
-[cloudflare.config.ts](cloudflare.config.ts) owns bindings. Keep Worker names, resource IDs and Durable Object lifecycle entries unchanged. Generate schema changes with `pnpm db:generate`, and apply migrations before deploying code that needs them:
+[cloudflare.config.ts](cloudflare.config.ts) owns bindings. Keep Worker names, resource IDs and Durable Object lifecycle entries unchanged. Generate schema changes with `pnpm db:generate`.
 
-```sh
-pnpm db:migrate:remote
-pnpm deploy
-```
+Merging to `main` releases: Workers Builds runs `pnpm run deploy`, which builds the Worker, checks the build with a deploy dry run (`pnpm release:check`), applies pending D1 migrations, then uploads. A failed step stops the release before the next one, so the old Worker keeps running if a migration fails. The same command works locally.
+
+- Migrations run before the new code, so they must also work with the Worker that is already live. Only add; remove a column or table after no version that uses it can come back. Rolling the Worker back does not undo a migration.
+- Don't add `--dry-run` to `pnpm run deploy`: it would reach only the last step, after the migrations. Use `pnpm build:worker && pnpm release:check`.
+- Preview builds run `pnpm run deploy:preview`, which never applies migrations. Keep it that way: a preview of a branch with a new migration fails on the new tables until that branch merges.
 
 `pnpm deploy:preview` deploys a preview. `SENTRY_DSN` is optional.
 
