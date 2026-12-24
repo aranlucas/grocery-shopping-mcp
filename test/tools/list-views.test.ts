@@ -69,10 +69,12 @@ describe("list totals", () => {
 });
 
 describe("list name matching", () => {
+  const personal = { itemCount: 1, version: 1, householdId: null, householdName: null };
+
   const lists = [
-    { id: "a", name: "Tuesday dinner", itemCount: 1, version: 1, updatedAt: "2" },
-    { id: "b", name: "tuesday", itemCount: 1, version: 1, updatedAt: "1" },
-    { id: "c", name: "Weekend brunch", itemCount: 1, version: 1, updatedAt: "0" },
+    { ...personal, id: "a", name: "Tuesday dinner", status: "active" as const, updatedAt: "2" },
+    { ...personal, id: "b", name: "tuesday", status: "active" as const, updatedAt: "1" },
+    { ...personal, id: "c", name: "Weekend brunch", status: "active" as const, updatedAt: "0" },
   ];
 
   it("prefers an exact case-insensitive name over partial matches", () => {

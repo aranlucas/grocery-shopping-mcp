@@ -212,6 +212,8 @@ describe("storage-backed tools", () => {
           createdAt: "2026-07-18T00:00:00.000Z",
           updatedAt: "2026-07-18T00:00:00.000Z",
           version: 3,
+          status: "active",
+          householdId: null,
         };
 
         return savedList;

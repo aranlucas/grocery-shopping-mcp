@@ -436,10 +436,10 @@ function fetchThroughSelf(input: RequestInfo | URL, init?: RequestInit): Promise
 }
 
 /** Synthetic issuer-signed token and server-side Kroger connection for end-to-end tool evals. */
-export async function createEvalMcpClient(): Promise<Client> {
+export async function createEvalMcpClient(subject = "eval-user"): Promise<Client> {
   await ensureShoppingSchema();
-  await seedKrogerConnection("eval-user");
-  const accessToken = await fixtureToken("eval-user");
+  await seedKrogerConnection(subject);
+  const accessToken = await fixtureToken(subject);
 
   const transport = new StreamableHTTPClientTransport(new URL(MCP_URL), {
     fetch: fetchThroughSelf,

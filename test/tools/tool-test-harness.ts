@@ -206,6 +206,8 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
           createdAt: now,
           updatedAt: now,
           version: 1,
+          status: "active",
+          householdId: null,
         };
 
         createdLists.push(record);
@@ -220,6 +222,9 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
           itemCount: list.items.length,
           version: list.version,
           updatedAt: list.createdAt,
+          status: list.status,
+          householdId: list.householdId,
+          householdName: null,
         })),
       edit: async (id, edit) => {
         const list = requireList(id);

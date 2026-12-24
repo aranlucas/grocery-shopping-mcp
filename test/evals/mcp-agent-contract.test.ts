@@ -6,10 +6,12 @@ import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
 import { registerCartTools } from "@/tools/cart.js";
+import { registerHouseholdTools } from "@/tools/households.js";
 import { registerInventoryTools } from "@/tools/inventory.js";
 import { registerListCheckTools } from "@/tools/list-check.js";
 import { registerLocationTools } from "@/tools/location.js";
 import { registerMealPlanTools } from "@/tools/meal-plan.js";
+import { createD1HouseholdStore } from "@/utils/d1-household-storage.js";
 import { createD1MealPlanStore } from "@/utils/d1-meal-plan-storage.js";
 import { openTestShoppingDatabase } from "@test/d1-schema.js";
 import { registerOrderTools } from "@/tools/orders.js";
@@ -49,6 +51,10 @@ async function registerAllTools() {
     deps.server,
     createD1MealPlanStore(await openTestShoppingDatabase(), "contract-user"),
   );
+  registerHouseholdTools(
+    deps.server,
+    createD1HouseholdStore(await openTestShoppingDatabase(), "contract-user"),
+  );
   registerProductTools(deps.server, deps);
   registerInventoryTools(deps.server, deps);
   registerOrderTools(deps.server, deps);
@@ -79,10 +85,12 @@ describe("MCP agent contract", () => {
       "create_meal_plan",
       "create_shopping_list",
       "delete_shopping_list",
+      "get_households",
       "get_meal_plan",
       "get_shopping_list",
       "get_shopping_profile",
       "get_weekly_deals",
+      "manage_household",
       "prepare_meal_plan",
       "record_order",
       "search_products",
@@ -162,6 +170,7 @@ describe("MCP agent contract", () => {
 
     for (const name of [
       "check_shopping_list",
+      "get_households",
       "get_shopping_list",
       "get_shopping_profile",
       "get_weekly_deals",
@@ -172,7 +181,12 @@ describe("MCP agent contract", () => {
       expect(toolByName(tools, name).config.annotations?.readOnlyHint, name).toBe(true);
     }
 
-    for (const name of ["delete_shopping_list", "update_inventory", "update_shopping_list"]) {
+    for (const name of [
+      "delete_shopping_list",
+      "manage_household",
+      "update_inventory",
+      "update_shopping_list",
+    ]) {
       expect(
         toolByName(tools, name).config.annotations?.destructiveHint,
         `${name} can remove items`,
@@ -181,6 +195,7 @@ describe("MCP agent contract", () => {
 
     for (const name of [
       "check_shopping_list",
+      "get_households",
       "get_shopping_list",
       "get_shopping_profile",
       "search_products",

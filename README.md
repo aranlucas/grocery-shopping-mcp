@@ -43,6 +43,8 @@ Signing in links your Kroger account. Clients that need a local proxy can run `p
    - One check makes at most 40 Kroger requests and searches for swaps for up to 10 items, unavailable ones first.
 5. `add_shopping_list_to_cart`, only after the shopper approves.
 
+`get_households` and `manage_household` let people share lists: create a household, invite by code, join, and remove members. Pass `householdId` when creating or updating a list to share it. See [households and shared lists](docs/shared-library.md) for inputs, results and permissions.
+
 `get_shopping_profile` returns the store, pantry, equipment and recent orders. `update_inventory` adds, uses up or sets exact pantry amounts, `record_order` logs a finished purchase, and `get_weekly_deals` pages through the whole current ad, or one department of it. To plan meals across conversations, use [saved meal plans](docs/meal-plans.md) (`create_meal_plan`, `get_meal_plan`, `update_meal_plan`, `prepare_meal_plan`).
 
 Prices are estimates, and product data can be up to 10 minutes old. Deal prices come from the printed weekly ad and may need a digital coupon or a minimum quantity. If the ad cannot be read, sale prices from product search stand in, with a warning. A cached ad older than six hours is still shown while it runs, and asking for it refreshes it in the background, a part of its prices at a time, so a price can be older than that. Confirm store, fulfillment, availability and price in Kroger before checkout.

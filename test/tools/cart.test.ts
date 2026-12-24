@@ -107,6 +107,8 @@ function listFixture(overrides: Partial<ShoppingList> = {}): ShoppingList {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     version: 1,
+    status: "active",
+    householdId: null,
     items: [
       {
         id: "item-milk",

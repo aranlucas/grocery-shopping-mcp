@@ -24,6 +24,7 @@ import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flags.js";
 import { expectedVersionSchema, MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
+import { coercedBooleanSchema } from "./schemas.js";
 import { textResult } from "./types.js";
 
 const priceSchema = CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(
@@ -65,11 +66,19 @@ const listIdSchema = Schema.Trim.check(Schema.isMinLength(1));
 
 const itemIdSchema = Schema.Trim.check(Schema.isMinLength(1));
 
+const householdIdSchema = Schema.Trim.check(Schema.isMinLength(1));
+
 const listNameSchema = Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200));
 
 export const createShoppingListInputSchema = Schema.Struct({
   name: listNameSchema.pipe(
     Schema.annotateEncoded({ description: "List label, e.g. 'Tuesday dinner'." }),
+  ),
+  householdId: Schema.optional(householdIdSchema).pipe(
+    Schema.annotateEncoded({ description: "Share the new list with this household" }),
+  ),
+  empty: Schema.optional(Schema.Literal(true)).pipe(
+    Schema.annotateEncoded({ description: "Start with no items, instead of items" }),
   ),
   sourceListId: Schema.optional(listIdSchema).pipe(
     Schema.annotateEncoded({ description: "Saved list to copy instead of supplying items" }),
@@ -81,9 +90,9 @@ export const createShoppingListInputSchema = Schema.Struct({
   ),
 }).check(
   Schema.makeFilter(
-    ({ items, sourceListId }) =>
-      (items === undefined) !== (sourceListId === undefined) ||
-      "Pass either items or sourceListId, but not both.",
+    ({ items, sourceListId, empty }) =>
+      [items, sourceListId, empty].filter((source) => source !== undefined).length === 1 ||
+      "Pass either items or sourceListId, but not both. For a list with no items yet, pass empty: true instead.",
   ),
 );
 
@@ -119,11 +128,17 @@ export const updateShoppingListInputSchema = Schema.Struct({
   expectedVersion: Schema.optional(expectedVersionSchema).pipe(
     Schema.annotateEncoded({
       description:
-        "`version` you last read. The edit fails with VERSION_CONFLICT if what it touches changed since.",
+        "`version` you last read. Fails with VERSION_CONFLICT if what you edit changed since. Shared lists need it, except to add or check off items.",
     }),
   ),
   name: Schema.optional(Schema.Trim.pipe(Schema.decodeTo(listNameSchema))).pipe(
     Schema.annotateEncoded({ description: "New list name" }),
+  ),
+  status: Schema.optional(Schema.Literals(["active", "archived"])).pipe(
+    Schema.annotateEncoded({ description: "archived hides the list; active restores it" }),
+  ),
+  householdId: Schema.optional(Schema.NullOr(householdIdSchema)).pipe(
+    Schema.annotateEncoded({ description: "Share with this household; null makes it personal" }),
   ),
   add: Schema.optional(
     Schema.mutable(Schema.Array(shoppingListItemInputSchema))
@@ -142,9 +157,9 @@ export const updateShoppingListInputSchema = Schema.Struct({
   ).pipe(Schema.annotateEncoded({ description: "itemIds (or exact item names) to delete" })),
 }).check(
   Schema.makeFilter(
-    (input) =>
-      Boolean(input.name ?? input.add ?? input.change ?? input.remove) ||
-      "Pass at least one of name, add, change, or remove.",
+    ({ listId: _listId, expectedVersion: _expectedVersion, ...edit }) =>
+      Object.values(edit).some((value) => value !== undefined) ||
+      "Pass at least one of name, status, householdId, add, change, or remove.",
   ),
 );
 
@@ -159,6 +174,7 @@ export const getShoppingListInputSchema = Schema.Struct({
   name: Schema.optional(
     Schema.Trim.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200)),
   ).pipe(Schema.annotateEncoded({ description: "List name, instead of listId" })),
+  includeArchived: Schema.optional(coercedBooleanSchema),
 });
 
 type ShoppingListItemInput = (typeof shoppingListItemInputSchema)["Type"];
@@ -215,8 +231,9 @@ export function createShoppingListRecord(
   shoppingList: ShoppingListStore,
   name: string,
   items: ShoppingListItem[],
+  householdId?: string,
 ): Effect.Effect<CreateShoppingListResult, AppError> {
-  return shoppingList.create({ name, items }).pipe(
+  return shoppingList.create({ name, items, householdId }).pipe(
     storage("create shopping list"),
     Effect.map((list) => ({ listId: list.id, list })),
   );
@@ -231,6 +248,8 @@ export function shoppingListViewResult(list: ShoppingList, text: string) {
       version: list.version,
       createdAt: list.createdAt,
       updatedAt: list.updatedAt,
+      status: list.status,
+      householdId: list.householdId,
       items: list.items.map(({ changedInVersion: _internal, ...item }) => item),
       fulfillment: list.fulfillment,
     }),
@@ -247,17 +266,21 @@ function listItemLines(list: ShoppingList): string {
 }
 
 function describeList(list: ShoppingList): string {
+  const shared = list.householdId ? `, shared with householdId=${list.householdId}` : "";
+  const label = `(listId=${list.id}, version=${list.version}${shared}${list.status === "archived" ? ", archived" : ""})`;
+
   if (list.items.length === 0) {
-    return `Shopping list "${list.name}" (listId=${list.id}, version=${list.version}) is empty. Add items with update_shopping_list.`;
+    return `Shopping list "${list.name}" ${label} is empty. Add items with update_shopping_list.`;
   }
 
-  return `Shopping list "${list.name}" (listId=${list.id}, version=${list.version}) has ${formatListSize(list.items)}.\n\n${listItemLines(list)}`;
+  return `Shopping list "${list.name}" ${label} has ${formatListSize(list.items)}.\n\n${listItemLines(list)}`;
 }
 
 function listSummaryLines(lists: ShoppingListSummary[]): string {
   return lists
     .map(
-      (list, index) => `${index + 1}. listId=${list.id} "${list.name}" (${list.itemCount} items)`,
+      (list, index) =>
+        `${index + 1}. listId=${list.id} "${list.name}" (${list.itemCount} items${list.householdName === null ? "" : `, shared with "${list.householdName}"`}${list.status === "archived" ? ", archived" : ""})`,
     )
     .join("\n");
 }
@@ -311,7 +334,7 @@ export function registerShoppingListTools(
     {
       title: "Create Shopping List",
       description:
-        'Creates a NEW named shopping list from items or sourceListId. Copying resets checks and prices and flags pantry matches. Use update_shopping_list to append to an existing list. Returns `listId` for add_shopping_list_to_cart. Give exact Kroger items their `upc` from search_products, and use `productName` for free text. Example: {"name":"Tuesday dinner","items":[{"upc":"0001111041700","productName":"Milk","quantity":1}]}',
+        'Creates a NEW named shopping list from items or sourceListId, personal unless you pass householdId. Copying resets checks and prices and flags pantry matches. Use update_shopping_list to append to an existing list. Returns `listId` for add_shopping_list_to_cart. Give exact Kroger items their `upc` from search_products, and use `productName` for free text. Example: {"name":"Tuesday dinner","items":[{"upc":"0001111041700","productName":"Milk","quantity":1}]}',
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,
@@ -321,7 +344,7 @@ export function registerShoppingListTools(
       },
       inputSchema: createShoppingListInputSchema,
     },
-    ({ name: listName, items, sourceListId }) =>
+    ({ name: listName, items, sourceListId, householdId }) =>
       Effect.gen(function* () {
         yield* getProps;
 
@@ -367,6 +390,7 @@ export function registerShoppingListTools(
           shoppingList,
           listName,
           enrichedItems,
+          householdId,
         );
 
         return shoppingListViewResult(
@@ -382,7 +406,7 @@ export function registerShoppingListTools(
     {
       title: "Get Shopping List",
       description:
-        "With listId or name, reads that list's items and `itemId`s. With neither, lists every saved list and its `listId`.",
+        "With listId or name, reads that list's items and `itemId`s. With neither, lists every personal and household list and its `listId`. Archived lists show only with includeArchived.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: true,
@@ -392,12 +416,14 @@ export function registerShoppingListTools(
       },
       inputSchema: getShoppingListInputSchema,
     },
-    ({ listId, name }) =>
+    ({ listId, name, includeArchived }) =>
       Effect.gen(function* () {
         let resolvedId = listId;
 
         if (!resolvedId) {
-          const lists = yield* shoppingList.list().pipe(storage("read shopping lists"));
+          const lists = yield* shoppingList
+            .list({ includeArchived })
+            .pipe(storage("read shopping lists"));
 
           if (!name) {
             if (lists.length === 0) {
@@ -445,7 +471,7 @@ export function registerShoppingListTools(
     {
       title: "Update Shopping List",
       description:
-        "Edits a saved list in one call: rename it, add items, change existing items (upc to match or swap a product, quantity, productName, notes, checked:true to check off), and remove items. itemIds come from get_shopping_list.",
+        "Edits a saved list in one call: rename, archive or share it, add items, change existing items (upc to match or swap a product, quantity, productName, notes, checked:true to check off), and remove items. itemIds come from get_shopping_list.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,
@@ -456,16 +482,27 @@ export function registerShoppingListTools(
       },
       inputSchema: updateShoppingListInputSchema,
     },
-    ({ listId, expectedVersion, name, add, change: requestedChanges, remove: requested }) =>
+    ({
+      listId,
+      expectedVersion,
+      name,
+      status,
+      householdId,
+      add,
+      change: requestedChanges,
+      remove: requested,
+    }) =>
       Effect.gen(function* () {
         const additions = add ? yield* toStoredItems(productService, add) : [];
 
         const changes = requestedChanges ?? [];
 
-        const { list, renamed, added, changed, removed } = yield* shoppingList
+        const { list, added, changed, removed } = yield* shoppingList
           .edit(listId, {
             expectedVersion,
             name,
+            status,
+            householdId,
             add: additions,
             change: changes.filter((entry) => entry.quantity !== 0),
             remove: [
@@ -476,7 +513,15 @@ export function registerShoppingListTools(
           .pipe(storage("edit shopping list"));
 
         const summary = [
-          ...(renamed ? [`Renamed to "${list.name}".`] : []),
+          ...(name === undefined ? [] : [`Name is now "${list.name}".`]),
+          ...(status === undefined ? [] : [`The list is ${list.status}.`]),
+          ...(householdId === undefined
+            ? []
+            : [
+                list.householdId === null
+                  ? "Only you can open this list now."
+                  : `Every member of householdId=${list.householdId} can now open and edit this list.`,
+              ]),
           ...removed.map((id) => `Removed itemId=${id}.`),
           ...changed.map(
             (item) =>
@@ -498,7 +543,7 @@ export function registerShoppingListTools(
     {
       title: "Delete Shopping List",
       description:
-        "Permanently deletes one saved list. Only call when the shopper asks to delete that list. Does not change the Kroger cart; a prepared meal plan keeps its status and will not recreate the list. Returns the remaining lists.",
+        "Permanently deletes one saved list, for everyone it is shared with; to keep it, archive it with update_shopping_list. Only call when the shopper asks to delete that list. Does not change the Kroger cart; a prepared meal plan keeps its status and will not recreate the list. Returns the remaining lists.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,

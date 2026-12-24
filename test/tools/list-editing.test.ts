@@ -163,6 +163,9 @@ describe("shopping list editing tools", () => {
           itemCount: 3,
           version: 1,
           updatedAt: "2026-08-01T00:00:00Z",
+          status: "active",
+          householdId: null,
+          householdName: null,
         },
       ],
     });
@@ -186,6 +189,8 @@ describe("shopping list editing tools", () => {
         createdAt: "2026-08-01T00:00:00Z",
         updatedAt: "2026-08-01T00:00:00Z",
         version: 1,
+        status: "active",
+        householdId: null,
       }),
     });
 

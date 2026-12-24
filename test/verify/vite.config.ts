@@ -1,5 +1,5 @@
-// Runs the Worker locally with fake credentials. It writes access tokens for a shopper with a
-// linked Kroger account and one without to .cloudflare/verify; worker.ts serves the matching key.
+// Runs the Worker locally with fake credentials. It writes access tokens for two shoppers with
+// linked Kroger accounts (shopper, partner) and one without to .cloudflare/verify; worker.ts serves the matching key.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath, URL } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
@@ -28,6 +28,7 @@ export default defineConfig(async () => {
 
   await mkdir(state, { recursive: true });
   await writeFile(`${state}/shopper-token`, await sign("shopper"));
+  await writeFile(`${state}/partner-token`, await sign("partner"));
   await writeFile(`${state}/unlinked-token`, await sign("unlinked"));
 
   return {

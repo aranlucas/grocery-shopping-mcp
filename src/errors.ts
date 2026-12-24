@@ -44,6 +44,9 @@ export class ConflictError extends Data.TaggedError("ConflictError")<ErrorFields
 /** The saved record changed after the caller read it; nothing was written. */
 export class VersionConflictError extends Data.TaggedError("VersionConflictError")<ErrorFields> {}
 
+/** The caller may see this record but needs another member's permission to do this. */
+export class ForbiddenError extends Data.TaggedError("ForbiddenError")<ErrorFields> {}
+
 export type AppError =
   | ApiError
   | AuthError
@@ -54,7 +57,8 @@ export type AppError =
   | InvalidResponseError
   | MutationOutcomeUnknownError
   | ConflictError
-  | VersionConflictError;
+  | VersionConflictError
+  | ForbiddenError;
 
 /** Stable wire codes reported to MCP clients in `structuredContent.error.code`. */
 const ERROR_CODES = {
@@ -68,6 +72,7 @@ const ERROR_CODES = {
   MutationOutcomeUnknownError: "MUTATION_OUTCOME_UNKNOWN",
   ConflictError: "CONFLICT",
   VersionConflictError: "VERSION_CONFLICT",
+  ForbiddenError: "FORBIDDEN",
 } as const satisfies Record<AppError["_tag"], string>;
 
 export type AppErrorCode = (typeof ERROR_CODES)[AppError["_tag"]];
@@ -87,6 +92,7 @@ const APP_ERRORS = [
   MutationOutcomeUnknownError,
   ConflictError,
   VersionConflictError,
+  ForbiddenError,
 ];
 
 /** True for any typed failure, including one thrown through a Promise-based adapter. */
@@ -163,10 +169,19 @@ export const conflictError = (message: string): ConflictError => new ConflictErr
 export const versionConflictError = (message: string): VersionConflictError =>
   new VersionConflictError({ message });
 
+export const forbiddenError = (message: string): ForbiddenError => new ForbiddenError({ message });
+
 /** Actionable recovery metadata for MCP consumers, without upstream details. */
 export function errorRecovery(
   error: AppError,
-): "reconnect" | "retry_later" | "check_cart" | "reload" | "correct_input" | "contact_support" {
+):
+  | "reconnect"
+  | "retry_later"
+  | "check_cart"
+  | "reload"
+  | "ask_owner"
+  | "correct_input"
+  | "contact_support" {
   switch (error._tag) {
     case "AuthError":
       return "reconnect";
@@ -175,6 +190,8 @@ export function errorRecovery(
       return "check_cart";
     case "VersionConflictError":
       return "reload";
+    case "ForbiddenError":
+      return "ask_owner";
     case "ValidationError":
     case "NotFoundError":
       return "correct_input";
@@ -261,6 +278,7 @@ export function errorDiagnostics(error: AppError): ErrorCause {
     case "ValidationError":
     case "ConflictError":
     case "VersionConflictError":
+    case "ForbiddenError":
       return undefined;
   }
 }

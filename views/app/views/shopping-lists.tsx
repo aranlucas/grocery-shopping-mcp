@@ -104,6 +104,7 @@ function ListRow({ list, canOpen, onOpen, onDelete }: ShoppingListSummaryProps) 
             <span>
               {list.itemCount} {list.itemCount === 1 ? "item" : "items"}
             </span>
+            {list.householdName && <span>· Shared with {list.householdName}</span>}
             {updated && <span>· Updated {updated}</span>}
           </div>
         </div>

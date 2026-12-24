@@ -47,9 +47,15 @@ export interface EquipmentStore {
 /** Durable named shopping-list data scoped to one verified Kroger shopper. */
 export interface ShoppingListStore {
   edit(listId: string, edit: ListEdit): StoreEffect<ReturnType<typeof applyListEdit>>;
-  create(input: { name: string; items: ShoppingListItem[] }): StoreEffect<ShoppingList>;
+  /** Fails with NOT_FOUND when the shopper is not in `householdId`. */
+  create(input: {
+    name: string;
+    items: ShoppingListItem[];
+    householdId?: string;
+  }): StoreEffect<ShoppingList>;
   get(listId: string): StoreEffect<ShoppingList | null>;
-  list(): StoreEffect<ShoppingListSummary[]>;
+  /** Personal and household lists, active ones only unless asked. */
+  list(options?: { includeArchived?: boolean }): StoreEffect<ShoppingListSummary[]>;
   addItems(listId: string, items: ShoppingListItem[]): StoreEffect<StoredShoppingListItem[]>;
   updateItem(
     listId: string,
@@ -57,7 +63,10 @@ export interface ShoppingListStore {
     patch: ShoppingListItemPatch,
   ): StoreEffect<StoredShoppingListItem>;
   removeItem(listId: string, itemId: string): StoreEffect<void>;
-  /** Deletes one list; returns what was deleted, or null when this shopper has no such list. */
+  /**
+   * Deletes one list; returns what was deleted, or null when this shopper has no such list.
+   * A household list can be deleted only by its creator or an owner of the household.
+   */
   delete(listId: string): StoreEffect<{ id: string; name: string } | null>;
 }
 
