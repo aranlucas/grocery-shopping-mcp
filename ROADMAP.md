@@ -2,12 +2,11 @@
 
 ## Now
 
-- **Check a list before the cart:** refresh a saved list's prices and stock at the store, and flag out-of-stock items before adding to cart.
+- **Import from Pantry Pulse and Janella Cookbook:** build a list from the Pantry Pulse shopping queue or a saved recipe's ingredients.
 
 ## Next
 
-- **Swap to a cheaper option:** for any list item, suggest cheaper same-size products at the store and apply the ones you approve.
-- **Import from Pantry Pulse and Janella Cookbook:** build a list from the Pantry Pulse shopping queue or a saved recipe's ingredients.
+- **Find savings on the whole list:** the list check suggests swaps only for unavailable or pricier items. Offer cheaper swaps for items whose price has not changed too.
 - **Delete my data:** one tool that erases all of your pantry, lists, plans, orders and cart history.
 
 ## Later

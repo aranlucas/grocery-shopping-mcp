@@ -80,3 +80,47 @@ test("adds the next page of the weekly ad below the deals already shown", async 
   await expect(screen.getByRole("heading", "Fresh Strawberries")).toBeVisible();
   await expect(screen.getByRole("button", "Show more deals")).toHaveCount(0);
 });
+
+test("checks a list, swaps one flagged item, and keeps the rest of the list as it was", async ({
+  app,
+  screen,
+}) => {
+  await app.open("/preview.html");
+  await screen.getByRole("combobox", "Preview view").selectOption({ value: "list" });
+  await screen.getByRole("button", "Check prices and stock").tap();
+  await expect(screen.getByRole("heading", "Check: Dinner for the week")).toBeVisible();
+  await expect(screen.getByText("3 to review")).toBeVisible();
+  await expect(screen.getByText("Out of stock", { exact: true })).toBeVisible();
+  await expect(screen.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(
+    screen.getByText(`Sizes can't be compared (this one is "1 each"), so no swap is suggested.`),
+  ).toBeVisible();
+  await expect(screen.getByRole("status", "Everything checks out")).toHaveCount(0);
+
+  const swap = "Fresh organic strawberries for Driscoll's Organic Strawberries";
+  await screen.getByRole("checkbox", "Fail actions").check();
+  await screen.getByRole("button", `Swap: ${swap}`).tap();
+  await expect(screen.getByRole("alert")).toContainText("session expired");
+  await expect(screen.getByText("3 to review")).toBeVisible();
+  await screen.getByRole("checkbox", "Fail actions").uncheck();
+  await screen.getByRole("button", `Retry swap: ${swap}`).tap();
+  await expect(screen.getByText("2 to review")).toBeVisible();
+  await expect(screen.getByText("Replaces Fresh organic strawberries.")).toBeVisible();
+
+  await screen.getByRole("button", "Back to list").tap();
+  await expect(
+    screen.getByRole("status", "Quantity of Driscoll's Organic Strawberries"),
+  ).toHaveText("2");
+  await expect(
+    screen.getByRole("status", "Quantity of Greek yogurt, plain and unsweetened"),
+  ).toHaveText("3");
+  await expect(screen.getByRole("checkbox", "Fresh organic strawberries")).toHaveCount(0);
+  await expect(screen.getByRole("button", "Add 3 items to cart")).toBeVisible();
+});
+
+test("says so when nothing on the checked list needs attention", async ({ app, screen }) => {
+  await app.open("/preview.html");
+  await screen.getByRole("combobox", "Preview view").selectOption({ value: "clear" });
+  await expect(screen.getByText("Everything checks out")).toBeVisible();
+  await expect(screen.getByRole("region", "Items to review")).toHaveCount(0);
+});

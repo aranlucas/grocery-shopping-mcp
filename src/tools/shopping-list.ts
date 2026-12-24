@@ -26,6 +26,10 @@ import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flag
 import { MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
 import { textResult } from "./types.js";
 
+const priceSchema = CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(
+  Schema.isLessThanOrEqualTo(10_000),
+);
+
 /**
  * One item to write to a list. Exact matches use a normalized UPC.
  * Free-form ingredients can use productName alone.
@@ -46,9 +50,9 @@ export const shoppingListItemInputSchema = strictStruct({
     .pipe(Schema.withDecodingDefaultType(Effect.sync(() => 1)))
     .pipe(Schema.annotateEncoded({ description: "Whole packages for matched products" })),
   notes: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
-  price: Schema.optional(
-    CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(10_000)),
-  ).pipe(Schema.annotateEncoded({ description: "Unit price, if known" })),
+  price: Schema.optional(priceSchema).pipe(
+    Schema.annotateEncoded({ description: "Unit price, if known" }),
+  ),
 })
   .check(Schema.makeFilter((value) => hasValidPackageCount(value) || PACKAGE_COUNT_MESSAGE))
   .check(
@@ -100,6 +104,12 @@ const shoppingListItemChangeSchema = strictStruct({
   ).pipe(Schema.annotateEncoded({ description: "0 removes the item" })),
   notes: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
   checked: Schema.optional(Schema.Boolean),
+  price: Schema.optional(priceSchema).pipe(
+    Schema.annotateEncoded({ description: "Unit price of a new upc; the old price is dropped" }),
+  ),
+  replacesUpc: Schema.optional(upcSchema).pipe(
+    Schema.annotateEncoded({ description: "For a swap: change only if the item has this UPC" }),
+  ),
 });
 
 export const updateShoppingListInputSchema = Schema.Struct({
@@ -430,7 +440,7 @@ export function registerShoppingListTools(
     {
       title: "Update Shopping List",
       description:
-        "Edits a saved list in one call: add items, change existing items (upc to match a product, quantity, productName, notes, checked:true to check off), and remove items. itemIds come from get_shopping_list.",
+        "Edits a saved list in one call: add items, change existing items (upc to match or swap a product, quantity, productName, notes, checked:true to check off), and remove items. itemIds come from get_shopping_list.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,

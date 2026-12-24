@@ -1,4 +1,5 @@
 import type { addShoppingListToCartInputSchema } from "./cart.js";
+import type { checkShoppingListInputSchema } from "./list-check.js";
 import type { updateInventoryInputSchema } from "./inventory.js";
 import type { recordOrderInputSchema } from "./orders.js";
 import type {
@@ -17,6 +18,8 @@ export type UpdateInventoryArgs = (typeof updateInventoryInputSchema)["Encoded"]
 export type UpdateShoppingListArgs = (typeof updateShoppingListInputSchema)["Encoded"];
 
 export type DeleteShoppingListArgs = (typeof deleteShoppingListInputSchema)["Encoded"];
+
+export type CheckShoppingListArgs = (typeof checkShoppingListInputSchema)["Encoded"];
 
 export type GetShoppingListArgs = (typeof getShoppingListInputSchema)["Encoded"];
 

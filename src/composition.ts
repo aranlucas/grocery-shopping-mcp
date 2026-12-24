@@ -13,6 +13,7 @@ import { createWeeklyDealsCache } from "./services/weekly-deals/cache.js";
 import { createWeeklyDealsLoader } from "./services/weekly-deals/runtime.js";
 import { registerCartTools } from "./tools/cart.js";
 import { registerInventoryTools } from "./tools/inventory.js";
+import { registerListCheckTools } from "./tools/list-check.js";
 import { registerLocationTools } from "./tools/location.js";
 import { registerMealPlanTools } from "./tools/meal-plan.js";
 import { createD1MealPlanStore } from "./utils/d1-meal-plan-storage.js";
@@ -34,7 +35,7 @@ export const SERVER_INFO = {
 
 export const SERVER_OPTIONS = {
   instructions:
-    "Use the preferred store. If unset, ask for a ZIP code, then use search_stores and set_preferred_store. Find options with shop_for_items and refine with search_products. Save selected UPCs and package counts. Report unmatched items. Delete lists only on request. Before meal planning, read get_shopping_profile. Confirm pantry units and purchase quantities. Get approval to prepare_meal_plan and separate approval for add_shopping_list_to_cart. Keep the reviewed store and modality.",
+    "Use the preferred store. If unset, ask for a ZIP code, then use search_stores and set_preferred_store. Find options with shop_for_items and refine with search_products. Save selected UPCs and package counts. Report unmatched items. Before a cart add, run check_shopping_list; apply only swaps the shopper picks. Delete lists only on request. Before meal planning, read get_shopping_profile. Confirm pantry units and purchase quantities. Get approval to prepare_meal_plan and separate approval for add_shopping_list_to_cart. Keep the reviewed store and modality.",
 } as const;
 
 export type ShoppingRequest = { props: Props; clientId: string; signal: AbortSignal };
@@ -82,6 +83,7 @@ export function buildServer(
       pantry,
       preferredLocation,
     });
+    registerListCheckTools(server, { productService, preferredLocation, shoppingList });
     registerLocationTools(server, {
       locationClient: clients.locationClient,
       preferredLocation,

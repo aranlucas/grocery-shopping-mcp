@@ -20,7 +20,7 @@ const product = (upc: string, description: string, regular: number, stockLevel =
   productId: upc,
   upc,
   description,
-  brand: "Kroger",
+  brand: description.split(" ")[0],
   items: [
     {
       itemId: upc,
@@ -61,7 +61,13 @@ async function kroger(request: Request) {
   }
 
   if (pathname === "/v1/products") {
-    return Response.json({ data: searchParams.get("filter.term") === "milk" ? milk : [] });
+    const upcs = searchParams.get("filter.productId")?.split(",");
+
+    if (upcs) {
+      return Response.json({ data: milk.filter(({ upc }) => upcs.includes(upc)) });
+    }
+
+    return Response.json({ data: searchParams.get("filter.term")?.includes("milk") ? milk : [] });
   }
 
   const found = milk.find(({ upc }) => pathname === `/v1/products/${upc}`);

@@ -73,6 +73,7 @@ export interface ShoppingListItemPatch {
   quantity?: number;
   notes?: string;
   checked?: boolean;
+  price?: number;
 }
 
 export interface ShoppingList {

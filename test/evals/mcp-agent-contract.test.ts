@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { registerCartTools } from "@/tools/cart.js";
 import { registerInventoryTools } from "@/tools/inventory.js";
+import { registerListCheckTools } from "@/tools/list-check.js";
 import { registerLocationTools } from "@/tools/location.js";
 import { registerMealPlanTools } from "@/tools/meal-plan.js";
 import { createD1MealPlanStore } from "@/utils/d1-meal-plan-storage.js";
@@ -42,6 +43,7 @@ async function registerAllTools() {
   const deps = makeDependencies();
 
   registerCartTools(deps.server, deps);
+  registerListCheckTools(deps.server, deps);
   registerLocationTools(deps.server, deps);
   registerMealPlanTools(
     deps.server,
@@ -73,6 +75,7 @@ describe("MCP agent contract", () => {
 
     expect(toolNames).toEqual([
       "add_shopping_list_to_cart",
+      "check_shopping_list",
       "create_meal_plan",
       "create_shopping_list",
       "delete_shopping_list",
@@ -158,6 +161,7 @@ describe("MCP agent contract", () => {
     }
 
     for (const name of [
+      "check_shopping_list",
       "get_shopping_list",
       "get_shopping_profile",
       "get_weekly_deals",
@@ -176,6 +180,7 @@ describe("MCP agent contract", () => {
     }
 
     for (const name of [
+      "check_shopping_list",
       "get_shopping_list",
       "get_shopping_profile",
       "search_products",
@@ -194,6 +199,7 @@ describe("MCP agent contract", () => {
 
     const appBackedTools = [
       "add_shopping_list_to_cart",
+      "check_shopping_list",
       "create_shopping_list",
       "delete_shopping_list",
       "get_shopping_list",

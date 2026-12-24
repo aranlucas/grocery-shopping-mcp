@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { AddToCartView } from "./app/views/add-to-cart.js";
 import { KitchenEquipmentView } from "./app/views/kitchen-equipment.js";
+import { ListCheckView } from "./app/views/list-check.js";
 import { LocationDetailView } from "./app/views/location-detail.js";
 import { LocationResultsView } from "./app/views/location-results.js";
 import { OrderHistoryView } from "./app/views/order-history.js";
@@ -118,6 +119,7 @@ function ToolInputLoading({ toolName = "" }: ToolInputLoadingProps) {
       return <ProductSearchSkeleton />;
     case "get_weekly_deals":
       return <WeeklyDealsSkeleton />;
+    case "check_shopping_list":
     case "create_shopping_list":
     case "get_shopping_list":
     case "update_shopping_list":
@@ -205,6 +207,9 @@ function ShoppingAppInner({ app, toolResult, receivingInput, hostContext }: Shop
       set_preferred_store: (result) => <PreferredStoreView data={result} />,
       create_shopping_list: (result) => (
         <ShoppingListView data={result} setData={setData} app={app} canCallTools={canCallTools} />
+      ),
+      check_shopping_list: (result) => (
+        <ListCheckView data={result} setData={setData} app={app} canCallTools={canCallTools} />
       ),
       shopping_lists: (result) => (
         <ShoppingListsView data={result} setData={setData} app={app} canCallTools={canCallTools} />

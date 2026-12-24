@@ -11,7 +11,8 @@ import {
 
 export interface ListEdit {
   add?: ShoppingListItem[];
-  change?: Array<ShoppingListItemPatch & { itemId: string }>;
+  /** `replacesUpc` applies the change only while the item still holds that product. */
+  change?: Array<ShoppingListItemPatch & { itemId: string; replacesUpc?: string }>;
   remove?: string[];
 }
 
@@ -56,10 +57,10 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
   const indexById = new Map(items.map((item, index) => [item.id, index]));
   const changed: StoredShoppingListItem[] = [];
 
-  for (const { itemId, ...patch } of edit.change ?? []) {
+  for (const { itemId, replacesUpc, ...patch } of edit.change ?? []) {
     if (!Object.keys(patch).length) {
       throw validationError(
-        `Change for itemId=${itemId} needs productName, quantity, upc, notes, or checked.`,
+        `Change for itemId=${itemId} needs productName, quantity, upc, price, notes, or checked.`,
       );
     }
 
@@ -69,7 +70,22 @@ export function applyListEdit(list: ShoppingList, edit: ListEdit) {
       throw notFoundError(`No list item ${itemId}. Read get_shopping_list for current item IDs.`);
     }
 
-    const updated = { ...items[index], ...patch };
+    const current = items[index];
+    const changesProduct = patch.upc !== undefined && patch.upc !== current.upc;
+
+    // Repeating a swap that was already saved is safe, so only another product is refused.
+    if (replacesUpc !== undefined && replacesUpc !== current.upc && changesProduct) {
+      throw validationError(
+        `itemId=${itemId} no longer has upc=${replacesUpc}; nothing was changed. Read get_shopping_list, then check the list again.`,
+      );
+    }
+
+    const updated = { ...current, ...patch };
+
+    // The saved price belongs to the product it was saved with.
+    if (changesProduct && patch.price === undefined) {
+      delete updated.price;
+    }
 
     if (
       (patch.upc !== undefined || patch.quantity !== undefined) &&
