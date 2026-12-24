@@ -17,6 +17,7 @@ import {
 import { abortWith, provideFetch, withReadRetry, type WebFetch } from "../../utils/fetch.js";
 import { safeJsonParse, safeJsonParseWithSchema } from "../../utils/json.js";
 import { REQUEST_TIMEOUT_MS } from "../../utils/request-timeout.js";
+import type { KrogerApi, KrogerRequestLimiter } from "./request-limit.js";
 
 export interface KrogerTokenInfo {
   accessToken: string;
@@ -175,6 +176,8 @@ type KrogerClientOptions = {
   baseUrl?: string;
   fetch?: WebFetch;
   timeoutMs?: number;
+  /** Asked before every request sent to Kroger, retries included. Cached answers are free. */
+  limiter?: KrogerRequestLimiter;
 };
 
 type KrogerReply = { status: number; text: string };
@@ -209,7 +212,8 @@ function decodeReply<T>(
  * Kroger API clients. Each call names its operation for model-facing errors and
  * returns the typed payload, failing with an `AppError`:
  * - `AuthError` for a missing, expired or rejected token;
- * - `ApiError` for a non-2xx reply, with the provider body as `detail`;
+ * - `ApiError` for a non-2xx reply, with the provider body as `detail`, or for a shopper
+ *   over the daily request limit;
  * - `InvalidResponseError` for malformed JSON;
  * - `NetworkError` for transport failures, the request deadline and caller cancellation.
  */
@@ -223,7 +227,10 @@ export function createKrogerClients(
   const cache = createKrogerCacheMiddleware(kv, KROGER_CACHE_TTL_SECONDS, waitUntil);
   const timeout = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
+  const limiter = options.limiter ?? (() => Effect.void);
+
   const request = <T>(
+    api: KrogerApi,
     method: "GET" | "PUT",
     path: string,
     args: RequestOptions,
@@ -247,7 +254,11 @@ export function createKrogerClients(
 
     const live = (token: string) =>
       Effect.gen(function* () {
-        const client = withReadRetry(yield* HttpClient.HttpClient);
+        const counted = HttpClient.transform(yield* HttpClient.HttpClient, (send) =>
+          Effect.andThen(limiter(api), send),
+        );
+
+        const client = withReadRetry(counted);
 
         let outgoing = HttpClientRequest.make(method)(url).pipe(
           HttpClientRequest.setHeaders(args.headers ?? {}),
@@ -307,9 +318,9 @@ export function createKrogerClients(
   };
 
   const catalogRead =
-    <Allowed extends ReadPath>() =>
+    <Allowed extends ReadPath>(api: KrogerApi) =>
     <P extends Allowed>(path: P, args: KrogerReadOptions<NoInfer<P>>, operation: string) =>
-      request<Payload<P>>("GET", path, args, operation, true);
+      request<Payload<P>>(api, "GET", path, args, operation, true);
 
   return {
     cartClient: {
@@ -317,10 +328,12 @@ export function createKrogerClients(
         path: "/v1/cart/add",
         args: Pick<RequestOptions, "body" | "headers">,
         operation: string,
-      ) => request<undefined>("PUT", path, args, operation, false),
+      ) => request<undefined>("cart", "PUT", path, args, operation, false),
     },
-    locationClient: { GET: catalogRead<"/v1/locations" | "/v1/locations/{locationId}">() },
-    productClient: { GET: catalogRead<"/v1/products" | "/v1/products/{id}">() },
+    locationClient: {
+      GET: catalogRead<"/v1/locations" | "/v1/locations/{locationId}">("locations"),
+    },
+    productClient: { GET: catalogRead<"/v1/products" | "/v1/products/{id}">("products") },
   };
 }
 

@@ -9,6 +9,7 @@ import type { WaitUntil } from "./services/kroger/client.js";
 import { registerPrompts } from "./prompts.js";
 import { ProductService } from "./services/kroger/product-service.js";
 import { createKrogerClients } from "./services/kroger/client.js";
+import { createKrogerRequestLimiter } from "./services/kroger/request-limit.js";
 import { createWeeklyDealsCache } from "./services/weekly-deals/cache.js";
 import { createWeeklyDealsLoader } from "./services/weekly-deals/runtime.js";
 import { registerCartTools } from "./tools/cart.js";
@@ -53,7 +54,11 @@ export function buildServer(
     const { id: userId } = parseAuthenticatedProps({ props });
     const server = new McpRegistration(props);
     const userDataKv = getUserDataKv(env);
-    const clients = createKrogerClients(() => props, userDataKv, signal, waitUntil);
+    const shopper = exports.CartOperations.getByName(userId);
+
+    const clients = createKrogerClients(() => props, userDataKv, signal, waitUntil, {
+      limiter: createKrogerRequestLimiter(shopper),
+    });
 
     const db = yield* makeShoppingDatabase(env.SHOPPING_DB);
 
@@ -61,7 +66,7 @@ export function buildServer(
 
     const { preferredLocation, pantry, equipment, orderHistory, shoppingList } = shoppingStore;
 
-    const carts = createCartStore(exports.CartOperations.getByName(userId), clientId);
+    const carts = createCartStore(shopper, clientId);
 
     const productService = new ProductService(clients.productClient);
     const weeklyDealsCache = createWeeklyDealsCache(userDataKv);
