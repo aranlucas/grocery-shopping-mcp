@@ -97,6 +97,7 @@ describe("D1 shopping storage", () => {
     await expect(
       user.updateInventory({
         addPantry: [milk],
+        setPantry: [],
         consumePantry: [],
         removeEquipment: [],
         // @ts-expect-error Force a D1 NOT NULL violation after the pantry write.

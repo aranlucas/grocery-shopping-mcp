@@ -105,6 +105,7 @@ function listFixture(overrides: Partial<ShoppingList> = {}): ShoppingList {
     id: `${USER_ID}:session:${SESSION_ID}:list:${SHORT_LIST_ID}`,
     name: "Tuesday Dinner",
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     version: 1,
     items: [
       {

@@ -23,7 +23,7 @@ import { resolveLocation } from "../utils/resolve-location.js";
 import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flags.js";
-import { MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
+import { expectedVersionSchema, MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
 import { textResult } from "./types.js";
 
 const priceSchema = CoercedNumber.check(Schema.isGreaterThanOrEqualTo(0)).check(
@@ -65,10 +65,12 @@ const listIdSchema = Schema.Trim.check(Schema.isMinLength(1));
 
 const itemIdSchema = Schema.Trim.check(Schema.isMinLength(1));
 
+const listNameSchema = Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(200));
+
 export const createShoppingListInputSchema = Schema.Struct({
-  name: Schema.String.check(Schema.isMinLength(1))
-    .check(Schema.isMaxLength(200))
-    .pipe(Schema.annotateEncoded({ description: "List label, e.g. 'Tuesday dinner'." })),
+  name: listNameSchema.pipe(
+    Schema.annotateEncoded({ description: "List label, e.g. 'Tuesday dinner'." }),
+  ),
   sourceListId: Schema.optional(listIdSchema).pipe(
     Schema.annotateEncoded({ description: "Saved list to copy instead of supplying items" }),
   ),
@@ -114,6 +116,15 @@ const shoppingListItemChangeSchema = strictStruct({
 
 export const updateShoppingListInputSchema = Schema.Struct({
   listId: listIdSchema,
+  expectedVersion: Schema.optional(expectedVersionSchema).pipe(
+    Schema.annotateEncoded({
+      description:
+        "`version` you last read. The edit fails with VERSION_CONFLICT if what it touches changed since.",
+    }),
+  ),
+  name: Schema.optional(Schema.Trim.pipe(Schema.decodeTo(listNameSchema))).pipe(
+    Schema.annotateEncoded({ description: "New list name" }),
+  ),
   add: Schema.optional(
     Schema.mutable(Schema.Array(shoppingListItemInputSchema))
       .check(Schema.isMinLength(1))
@@ -132,8 +143,8 @@ export const updateShoppingListInputSchema = Schema.Struct({
 }).check(
   Schema.makeFilter(
     (input) =>
-      Boolean(input.add ?? input.change ?? input.remove) ||
-      "Pass at least one of add, change, or remove.",
+      Boolean(input.name ?? input.add ?? input.change ?? input.remove) ||
+      "Pass at least one of name, add, change, or remove.",
   ),
 );
 
@@ -217,7 +228,10 @@ export function shoppingListViewResult(list: ShoppingList, text: string) {
     ...appResult("create_shopping_list", {
       listId: list.id,
       name: list.name,
-      items: list.items,
+      version: list.version,
+      createdAt: list.createdAt,
+      updatedAt: list.updatedAt,
+      items: list.items.map(({ changedInVersion: _internal, ...item }) => item),
       fulfillment: list.fulfillment,
     }),
   };
@@ -234,10 +248,10 @@ function listItemLines(list: ShoppingList): string {
 
 function describeList(list: ShoppingList): string {
   if (list.items.length === 0) {
-    return `Shopping list "${list.name}" (listId=${list.id}) is empty. Add items with update_shopping_list.`;
+    return `Shopping list "${list.name}" (listId=${list.id}, version=${list.version}) is empty. Add items with update_shopping_list.`;
   }
 
-  return `Shopping list "${list.name}" (listId=${list.id}) has ${formatListSize(list.items)}.\n\n${listItemLines(list)}`;
+  return `Shopping list "${list.name}" (listId=${list.id}, version=${list.version}) has ${formatListSize(list.items)}.\n\n${listItemLines(list)}`;
 }
 
 function listSummaryLines(lists: ShoppingListSummary[]): string {
@@ -355,19 +369,10 @@ export function registerShoppingListTools(
           enrichedItems,
         );
 
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Created shopping list "${listName}" with ${formatListSize(enrichedItems)}. listId=${listId}\n\n${lines}`,
-            },
-          ],
-          ...appResult("create_shopping_list", {
-            listId,
-            name: list.name,
-            items: list.items,
-          }),
-        };
+        return shoppingListViewResult(
+          list,
+          `Created shopping list "${listName}" with ${formatListSize(enrichedItems)}. listId=${listId}\n\n${lines}`,
+        );
       }),
   );
 
@@ -440,7 +445,7 @@ export function registerShoppingListTools(
     {
       title: "Update Shopping List",
       description:
-        "Edits a saved list in one call: add items, change existing items (upc to match or swap a product, quantity, productName, notes, checked:true to check off), and remove items. itemIds come from get_shopping_list.",
+        "Edits a saved list in one call: rename it, add items, change existing items (upc to match or swap a product, quantity, productName, notes, checked:true to check off), and remove items. itemIds come from get_shopping_list.",
       _meta: { ui: { resourceUri: APP_VIEW_URI } },
       annotations: {
         readOnlyHint: false,
@@ -451,14 +456,16 @@ export function registerShoppingListTools(
       },
       inputSchema: updateShoppingListInputSchema,
     },
-    ({ listId, add, change: requestedChanges, remove: requested }) =>
+    ({ listId, expectedVersion, name, add, change: requestedChanges, remove: requested }) =>
       Effect.gen(function* () {
         const additions = add ? yield* toStoredItems(productService, add) : [];
 
         const changes = requestedChanges ?? [];
 
-        const { list, added, changed, removed } = yield* shoppingList
+        const { list, renamed, added, changed, removed } = yield* shoppingList
           .edit(listId, {
+            expectedVersion,
+            name,
             add: additions,
             change: changes.filter((entry) => entry.quantity !== 0),
             remove: [
@@ -469,6 +476,7 @@ export function registerShoppingListTools(
           .pipe(storage("edit shopping list"));
 
         const summary = [
+          ...(renamed ? [`Renamed to "${list.name}".`] : []),
           ...removed.map((id) => `Removed itemId=${id}.`),
           ...changed.map(
             (item) =>
@@ -479,7 +487,7 @@ export function registerShoppingListTools(
 
         return shoppingListViewResult(
           list,
-          `Updated listId=${listId}:\n${summary.join("\n")}\n\nList now has ${formatListSize(list.items)}.`,
+          `Updated listId=${listId} (version=${list.version}):\n${summary.join("\n")}\n\nList now has ${formatListSize(list.items)}.`,
         );
       }),
   );

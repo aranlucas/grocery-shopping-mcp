@@ -9,6 +9,10 @@ export const MAX_ITEM_BATCH = 100;
 /** Stored items per list; above the largest meal plan (7 meals x 40 ingredients). */
 export const MAX_LIST_ITEMS = 300;
 
+export const expectedVersionSchema = Schema.Finite.check(Schema.isInt()).check(
+  Schema.isGreaterThan(0),
+);
+
 export const upcSchema = Schema.Trim.check(
   Schema.makeFilter(
     (value) =>

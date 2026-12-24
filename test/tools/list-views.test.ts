@@ -70,9 +70,9 @@ describe("list totals", () => {
 
 describe("list name matching", () => {
   const lists = [
-    { id: "a", name: "Tuesday dinner", itemCount: 1, updatedAt: "2" },
-    { id: "b", name: "tuesday", itemCount: 1, updatedAt: "1" },
-    { id: "c", name: "Weekend brunch", itemCount: 1, updatedAt: "0" },
+    { id: "a", name: "Tuesday dinner", itemCount: 1, version: 1, updatedAt: "2" },
+    { id: "b", name: "tuesday", itemCount: 1, version: 1, updatedAt: "1" },
+    { id: "c", name: "Weekend brunch", itemCount: 1, version: 1, updatedAt: "0" },
   ];
 
   it("prefers an exact case-insensitive name over partial matches", () => {
