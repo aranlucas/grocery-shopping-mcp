@@ -13,9 +13,11 @@ import {
   addShoppingListToCartCall,
   createProductShoppingListCall,
   deleteShoppingList,
+  editShoppingListItem,
   saveProductToList,
   toolResultErrorMessage,
 } from "../../views/app/tool-calls.js";
+import { ListChangedError } from "../../views/app/list-changed-error.js";
 
 function makeToolCallingApp(
   results: Array<
@@ -33,6 +35,11 @@ function makeToolCallingApp(
 
   return { app, calls };
 }
+
+const failure = (code: string) => ({
+  isError: true,
+  structuredContent: { error: { code, message: "Not saved" } },
+});
 
 function makeMessageApp(result: Awaited<ReturnType<App["sendMessage"]>>) {
   const app = new App({ name: "message-helper-test", version: "1.0.0" });
@@ -70,6 +77,32 @@ describe("view tool call helpers", () => {
     sendMessage.mockRejectedValue(hostError);
 
     await expect(sendUserMessage(app, "Find milk")).rejects.toBe(hostError);
+  });
+
+  it("tells an edit that lost to someone else from any other failure", async () => {
+    const { app } = makeToolCallingApp([failure("VERSION_CONFLICT"), failure("STORAGE_ERROR")]);
+    const edit = { listId: "list-a", itemId: "item-1", expectedVersion: 4, quantity: 2 };
+
+    await expect(editShoppingListItem(app, edit)).rejects.toBeInstanceOf(ListChangedError);
+    await expect(editShoppingListItem(app, edit)).rejects.not.toBeInstanceOf(ListChangedError);
+  });
+
+  it("sends the version on screen with an edit, but never blocks a check-off on it", async () => {
+    const saved = appResult("create_shopping_list", {
+      listId: "list-a",
+      name: "Dinner",
+      version: 5,
+      items: [],
+    });
+
+    const { app, calls } = makeToolCallingApp([saved, saved, saved]);
+    const item = { listId: "list-a", itemId: "item-1", expectedVersion: 4 };
+
+    await editShoppingListItem(app, { ...item, quantity: 2 });
+    await editShoppingListItem(app, { ...item, remove: true });
+    await editShoppingListItem(app, { ...item, checked: true });
+
+    expect(calls.map((call) => call.arguments?.expectedVersion)).toEqual([4, 4, undefined]);
   });
 
   it("creates a create_shopping_list call for a selected product", () => {
