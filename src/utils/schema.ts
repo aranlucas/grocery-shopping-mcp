@@ -30,10 +30,78 @@ export function strictStruct<const Fields extends Schema.Struct.Fields>(fields: 
     );
 }
 
+function isJsonArray(json: Schema.Json | undefined): json is Schema.JsonArray {
+  return Array.isArray(json);
+}
+
+function isJsonObject(json: Schema.Json | undefined): json is Schema.JsonObject {
+  return Schema.is(Schema.Record(Schema.String, Schema.Json))(json);
+}
+
+const isRequiredList = Schema.is(Schema.Array(Schema.String));
+
+/**
+ * Effect describes the `undefined` in `Schema.optional` as null, but decoding rejects null. Models
+ * follow the published schema, so take that null back out. `Schema.NullOr` adds its own.
+ */
+function withoutOptionalNull(field: Schema.Json): Schema.Json {
+  if (!isJsonObject(field)) {
+    return field;
+  }
+
+  const { anyOf, ...rest } = field;
+
+  if (!isJsonArray(anyOf)) {
+    return field;
+  }
+
+  const added = anyOf.findLastIndex((variant) => isJsonObject(variant) && variant.type === "null");
+  const variants = anyOf.filter((_, index) => index !== added);
+  const [only] = variants;
+
+  return variants.length === 1 && isJsonObject(only)
+    ? Object.fromEntries([...Object.entries(only), ...Object.entries(rest)])
+    : { ...rest, anyOf: variants };
+}
+
+function describeOptionalFields(json: Schema.Json): Schema.Json {
+  if (isJsonArray(json)) {
+    return json.map(describeOptionalFields);
+  }
+
+  if (!isJsonObject(json)) {
+    return json;
+  }
+
+  const described = Object.fromEntries(
+    Object.entries(json).map(([key, value]) => [key, describeOptionalFields(value)]),
+  );
+
+  if (!isJsonObject(described.properties)) {
+    return described;
+  }
+
+  const required = isRequiredList(described.required) ? described.required : [];
+
+  return {
+    ...described,
+    properties: Object.fromEntries(
+      Object.entries(described.properties).map(([name, field]) => [
+        name,
+        required.includes(name) ? field : withoutOptionalNull(field),
+      ]),
+    ),
+  };
+}
+
 export function toolJsonSchema(schema: Schema.Constraint) {
   const { schema: json, definitions } = Schema.toJsonSchemaDocument(schema, {
     includeAnnotationKey: (key) => key === "additionalProperties",
   });
 
-  return Object.keys(definitions).length ? { ...json, $defs: definitions } : json;
+  const document = Object.keys(definitions).length ? { ...json, $defs: definitions } : json;
+
+  return Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json))(
+    describeOptionalFields(Schema.decodeUnknownSync(Schema.Json)(document)),
+  );
 }
