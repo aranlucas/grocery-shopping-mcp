@@ -34,13 +34,12 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@better-auth/core": "1.7.31",
-    "@better-auth/oauth-provider": "1.7.31",
+    "@better-auth/core": "1.7.32",
+    "@better-auth/oauth-provider": "1.7.32",
     "@effect/sql-d1": "4.2.2",
     "@modelcontextprotocol/ext-apps": "^2.2.0",
     "@sentry/cloudflare": "^11.29.0",
-    "better-auth": "1.7.31",
-    "better-call": "2.0.6",
+    "better-auth": "1.7.32",
     "drizzle-orm": "1.0.0-rc.6",
     "effect": "^4.2.2",
     "zod": "^4.6.7"

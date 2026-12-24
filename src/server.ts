@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/cloudflare";
+import { APIError } from "@better-auth/core/error";
 import { createResourceServerChallenge, metadataResponse } from "@better-auth/oauth-provider";
 import { createInsufficientScopeError, parseAccessTokenAuthorization } from "better-auth/oauth2";
-import { APIError } from "better-call";
 import { Cause, Context, Effect, ErrorReporter, Layer, Result } from "effect";
 import { JoseError } from "effect/jose";
 import { McpProtocol, McpServer } from "effect/ai";
