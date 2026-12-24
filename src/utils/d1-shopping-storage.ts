@@ -95,7 +95,7 @@ const writeThenRead = <T extends typeof pantryItems | typeof equipmentItems>(
   table: T,
   where: SQL,
 ) => {
-  const read = batchSelect(db, table, where);
+  const read = batchSelect(db, table, where, table.nameKey);
 
   return Effect.map(
     db.$client.batch([...writes.map((query) => batchStatement(db, query)), read.statement]),
@@ -115,12 +115,21 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
 
   const getPantry = () =>
     Effect.gen(function* () {
-      return toPantryItems(yield* db.select().from(pantryItems).where(pantryOwner).all());
+      return toPantryItems(
+        yield* db.select().from(pantryItems).where(pantryOwner).orderBy(pantryItems.nameKey).all(),
+      );
     });
 
   const getEquipment = () =>
     Effect.gen(function* () {
-      return toEquipmentItems(yield* db.select().from(equipmentItems).where(equipmentOwner).all());
+      return toEquipmentItems(
+        yield* db
+          .select()
+          .from(equipmentItems)
+          .where(equipmentOwner)
+          .orderBy(equipmentItems.nameKey)
+          .all(),
+      );
     });
 
   const addPantry = (entries: InventoryChanges["addPantry"]) =>
@@ -338,8 +347,8 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
           writes.push(...removeEquipment(changes.removeEquipment));
 
           // D1 commits the changes and reads both snapshots in one transaction.
-          const pantry = batchSelect(db, pantryItems, pantryOwner);
-          const equipment = batchSelect(db, equipmentItems, equipmentOwner);
+          const pantry = batchSelect(db, pantryItems, pantryOwner, pantryItems.nameKey);
+          const equipment = batchSelect(db, equipmentItems, equipmentOwner, equipmentItems.nameKey);
 
           const results = yield* db.$client.batch([
             ...writes.map((query) => batchStatement(db, query)),
@@ -568,7 +577,7 @@ export function createD1ShoppingStore(db: ShoppingDatabase, userId: string): Sho
                   includeArchived ? undefined : eq(shoppingLists.status, "active"),
                 ),
               )
-              .orderBy(desc(shoppingLists.updatedAt))
+              .orderBy(desc(shoppingLists.updatedAt), shoppingLists.id)
               .all();
           }),
         ),

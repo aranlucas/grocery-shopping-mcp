@@ -2,7 +2,7 @@ import * as D1Client from "@effect/sql-d1/D1Client";
 import { getTableColumns, type InferSelectModel, type Query, type SQL } from "drizzle-orm";
 import { CodecsCollection } from "drizzle-orm/codecs";
 import { effectD1Codecs, makeWithDefaults } from "drizzle-orm/effect-d1";
-import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import type { SQLiteTable, SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { resolveSQLiteTypeAlias } from "drizzle-orm/sqlite-core/codecs";
 import { makeDefaultQueryMapper } from "drizzle-orm/utils";
 import { Effect, Layer, type Schema } from "effect";
@@ -45,9 +45,18 @@ export function batchSelect<T extends SQLiteTable>(
   db: ShoppingDatabase,
   table: T,
   where: SQL | undefined,
+  ...orderBy: SQLiteColumn[]
 ) {
   const selection = getTableColumns(table);
-  const statement = batchStatement(db, db.select().from<SQLiteTable>(table).where(where));
+
+  const statement = batchStatement(
+    db,
+    db
+      .select()
+      .from<SQLiteTable>(table)
+      .where(where)
+      .orderBy(...orderBy),
+  );
 
   const columns = Object.entries(selection).map(([key, field]) => ({
     path: [key],

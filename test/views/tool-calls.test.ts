@@ -13,6 +13,7 @@ import {
   addShoppingListToCartCall,
   createProductShoppingListCall,
   deleteShoppingList,
+  loadShoppingLists,
   editShoppingListItem,
   saveProductToList,
   toolResultErrorMessage,
@@ -231,6 +232,29 @@ describe("view tool call helpers", () => {
     );
   });
 
+  it("loads every page of saved lists", async () => {
+    const [a, b, c] = ["a", "b", "c"].map((id) => ({
+      id,
+      name: id,
+      itemCount: 1,
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    }));
+
+    const { app, calls } = makeToolCallingApp([
+      appResult("shopping_lists", { lists: [a, b], total: 3, nextOffset: 2 }),
+      // Saving list "b" from another chat moved it, so a page can repeat a list.
+      appResult("shopping_lists", { lists: [b, c], total: 3 }),
+    ]);
+
+    const lists = await loadShoppingLists(app);
+
+    expect(lists.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    expect(calls).toEqual([
+      { name: "get_shopping_list", arguments: {} },
+      { name: "get_shopping_list", arguments: { offset: 2 } },
+    ]);
+  });
+
   it("deletes a list and returns the lists that remain", async () => {
     const remaining = [
       { id: "list-2", name: "Brunch", itemCount: 3, updatedAt: "2026-11-01T00:00:00.000Z" },
@@ -238,7 +262,10 @@ describe("view tool call helpers", () => {
 
     const { app, calls } = makeToolCallingApp([appResult("shopping_lists", { lists: remaining })]);
 
-    await expect(deleteShoppingList(app, "list-1")).resolves.toEqual(remaining);
+    await expect(deleteShoppingList(app, "list-1")).resolves.toEqual({
+      view: "shopping_lists",
+      lists: remaining,
+    });
     expect(calls).toEqual([{ name: "delete_shopping_list", arguments: { listId: "list-1" } }]);
   });
 

@@ -10,13 +10,25 @@ import { Badge } from "../../shared/ui/badge";
 import { Button } from "../../shared/ui/button";
 import { ActionButton, SectionHeader } from "../../shared/components.js";
 import { EmptyState } from "../../shared/status.js";
-import { deleteShoppingList, openShoppingList } from "../tool-calls.js";
+import { useResettableState } from "../../shared/hooks.js";
+import {
+  deleteShoppingList,
+  loadShoppingListsPage,
+  mergeLists,
+  openShoppingList,
+} from "../tool-calls.js";
 
 type ShoppingListSummaryProps = {
   list: ShoppingListSummaryData;
   canOpen: boolean;
   onOpen: (listId: string) => Promise<void>;
   onDelete: (listId: string) => Promise<void>;
+};
+
+type LoadedLists = Pick<ShoppingListsContent, "lists" | "nextOffset"> & {
+  /** The result these lists came from. */
+  source: ShoppingListsContent;
+  moreState: "idle" | "loading" | "error";
 };
 
 type ShoppingListsViewProps = {
@@ -156,7 +168,17 @@ function ListRow({ list, canOpen, onOpen, onDelete }: ShoppingListSummaryProps) 
 }
 
 export function ShoppingListsView({ data, setData, app, canCallTools }: ShoppingListsViewProps) {
-  const { lists } = data;
+  const [{ lists, nextOffset, moreState }, setPages] = useResettableState(
+    data,
+    (source): LoadedLists => ({
+      source,
+      lists: source.lists,
+      nextOffset: source.nextOffset,
+      moreState: "idle",
+    }),
+  );
+
+  const total = Math.max(data.total ?? 0, lists.length);
 
   const handleOpen = useCallback(
     async (listId: string) => {
@@ -167,14 +189,42 @@ export function ShoppingListsView({ data, setData, app, canCallTools }: Shopping
 
   const handleDelete = useCallback(
     async (listId: string) => {
-      setData({ view: "shopping_lists", lists: await deleteShoppingList(app, listId) });
+      setData(await deleteShoppingList(app, listId));
     },
     [app, setData],
   );
 
+  const handleShowMore = useCallback(async () => {
+    // A delete replaces the lists while a page loads, and that page is then out of date.
+    const update = (next: (pages: LoadedLists) => Partial<LoadedLists>) =>
+      setPages((pages) => (pages.source === data ? { ...pages, ...next(pages) } : pages));
+
+    update(() => ({ moreState: "loading" }));
+
+    try {
+      const page = await loadShoppingListsPage(app, {
+        name: data.name,
+        includeArchived: data.includeArchived,
+        offset: nextOffset,
+      });
+
+      update((pages) => ({
+        lists: mergeLists(pages.lists, page.lists),
+        nextOffset: page.nextOffset,
+        moreState: "idle",
+      }));
+    } catch {
+      update(() => ({ moreState: "error" }));
+    }
+  }, [app, data, nextOffset, setPages]);
+
   const headerBadge = useMemo(
-    () => <Badge variant="secondary">{lists.length}</Badge>,
-    [lists.length],
+    () => (
+      <Badge variant="secondary">
+        {nextOffset === undefined ? lists.length : `${lists.length} of ${total}`}
+      </Badge>
+    ),
+    [lists.length, nextOffset, total],
   );
 
   return (
@@ -187,17 +237,31 @@ export function ShoppingListsView({ data, setData, app, canCallTools }: Shopping
           description="Ask your assistant to create a shopping list."
         />
       ) : (
-        <ul className="m-0 list-none divide-y divide-border p-0">
-          {lists.map((list) => (
-            <ListRow
-              key={list.id}
-              list={list}
-              canOpen={canCallTools}
-              onOpen={handleOpen}
-              onDelete={handleDelete}
+        <>
+          <ul className="m-0 list-none divide-y divide-border p-0">
+            {lists.map((list) => (
+              <ListRow
+                key={list.id}
+                list={list}
+                canOpen={canCallTools}
+                onOpen={handleOpen}
+                onDelete={handleDelete}
+              />
+            ))}
+          </ul>
+          {nextOffset !== undefined && (
+            <ActionButton
+              state={moreState}
+              onClick={handleShowMore}
+              disabled={!canCallTools}
+              idleLabel="Show more lists"
+              loadingLabel="Loading…"
+              doneLabel="Show more lists"
+              failLabel="Could not load more. Retry"
+              variant="secondary"
             />
-          ))}
-        </ul>
+          )}
+        </>
       )}
     </div>
   );

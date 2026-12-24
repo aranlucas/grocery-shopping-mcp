@@ -261,6 +261,8 @@ const CLEAR_CHECK = previewCheck(CHECK_ITEMS.filter((item) => item.status === "a
 
 const LISTS: ShoppingListsContent = {
   view: "shopping_lists",
+  total: 3,
+  nextOffset: 2,
   lists: [
     {
       id: "preview-list",
@@ -275,6 +277,20 @@ const LISTS: ShoppingListsContent = {
       updatedAt: "2026-09-18T09:00:00.000Z",
       householdId: "preview-household",
       householdName: "Maple Street",
+    },
+  ],
+};
+
+/** The page "Show more lists" loads. */
+const MORE_LISTS: ShoppingListsContent = {
+  view: "shopping_lists",
+  total: 3,
+  lists: [
+    {
+      id: "preview-list-3",
+      name: "Camping trip",
+      itemCount: 12,
+      updatedAt: "2026-09-01T09:00:00.000Z",
     },
   ],
 };
@@ -416,7 +432,13 @@ export function Preview() {
                 content: [],
                 ...appResult("create_shopping_list", listRef.current),
               }
-            : { content: [], ...appResult("shopping_lists", listsRef.current) };
+            : {
+                content: [],
+                ...appResult(
+                  "shopping_lists",
+                  call.arguments.offset ? MORE_LISTS : listsRef.current,
+                ),
+              };
         }
 
         if (call.name === "check_shopping_list") {

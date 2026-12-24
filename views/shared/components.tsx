@@ -136,6 +136,10 @@ export function SectionHeader({
   );
 }
 
+export function PartialListNote() {
+  return <p className="mbs-3 text-sm text-gray-500">Ask your assistant to show the rest.</p>;
+}
+
 export function DisplayModeToggle({ app, hostContext }: DisplayModeToggleProps) {
   const current = hostContext?.displayMode;
   const available = hostContext?.availableDisplayModes ?? [];

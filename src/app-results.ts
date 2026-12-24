@@ -263,10 +263,13 @@ export const appPayloadSchemas = {
   get_product: Schema.Struct({ product: productSchema }),
   pantry: Schema.Struct({
     items: Schema.mutable(Schema.Array(pantryItemSchema)),
+    /** Set when `items` holds only the first page: the number of saved items. */
+    total: Schema.optional(Schema.Finite),
     actionDetail: Schema.optional(Schema.String),
   }),
   kitchen_equipment: Schema.Struct({
     items: Schema.mutable(Schema.Array(equipmentItemSchema)),
+    total: Schema.optional(Schema.Finite),
     actionDetail: Schema.optional(Schema.String),
   }),
   create_shopping_list: Schema.Struct({
@@ -301,7 +304,15 @@ export const appPayloadSchemas = {
       changeCount: Schema.Finite,
     }),
   }),
-  shopping_lists: Schema.Struct({ lists: Schema.mutable(Schema.Array(shoppingListSummarySchema)) }),
+  shopping_lists: Schema.Struct({
+    lists: Schema.mutable(Schema.Array(shoppingListSummarySchema)),
+    /** Set when some lists are not on this page. */
+    total: Schema.optional(Schema.Finite),
+    nextOffset: Schema.optional(Schema.Finite),
+    /** The filters of the read, which its next page must repeat. */
+    name: Schema.optional(Schema.String),
+    includeArchived: Schema.optional(Schema.Boolean),
+  }),
   add_shopping_list_to_cart: cartResultSchema,
   record_order: Schema.Struct({
     orderId: Schema.String,

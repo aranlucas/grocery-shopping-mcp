@@ -13,7 +13,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Badge } from "../../shared/ui/badge";
 import { Separator } from "../../shared/ui/separator";
 
-import { ActionButton, SectionHeader } from "../../shared/components.js";
+import { ActionButton, PartialListNote, SectionHeader } from "../../shared/components.js";
 import { EmptyState } from "../../shared/status.js";
 import { classifyExpiry } from "../../../src/services/expiry.js";
 
@@ -198,7 +198,7 @@ function PantryItemRow({ item, canCallTools, onRemove, onUse, now }: PantryItemP
 }
 
 export function PantryView({ data, setData, app, canCallTools }: PantryViewProps) {
-  const { items, actionDetail } = data;
+  const { items, actionDetail, total = items.length } = data;
   const [now] = useState(() => Date.now());
 
   const { expiring = [], nonExpiring = [] } = useMemo(
@@ -275,7 +275,11 @@ export function PantryView({ data, setData, app, canCallTools }: PantryViewProps
 
   return (
     <div className="mx-auto max-w-2xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
-      <SectionHeader title="Pantry" countLabel={`${items.length} items`} subtitle={actionDetail} />
+      <SectionHeader
+        title="Pantry"
+        countLabel={`${total > items.length ? `${items.length} of ${total}` : items.length} items`}
+        subtitle={actionDetail}
+      />
 
       {items.length >= 3 && (
         <div className="mbe-3 flex justify-end">
@@ -354,6 +358,7 @@ export function PantryView({ data, setData, app, canCallTools }: PantryViewProps
           ))}
         </div>
       )}
+      {total > items.length && <PartialListNote />}
     </div>
   );
 }

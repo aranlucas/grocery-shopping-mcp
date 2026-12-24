@@ -11,7 +11,7 @@ import { useCallback, useState } from "react";
 
 import { Badge } from "../../shared/ui/badge";
 
-import { ActionButton, SectionHeader } from "../../shared/components.js";
+import { ActionButton, PartialListNote, SectionHeader } from "../../shared/components.js";
 import { EmptyState } from "../../shared/status.js";
 
 type EquipmentItemProps = {
@@ -125,7 +125,7 @@ export function KitchenEquipmentView({
   app,
   canCallTools,
 }: KitchenEquipmentViewProps) {
-  const { items, actionDetail } = data;
+  const { items, actionDetail, total = items.length } = data;
 
   const handleRemove = useCallback(
     async (name: string) => {
@@ -166,7 +166,7 @@ export function KitchenEquipmentView({
     <div className="mx-auto max-w-2xl animate-in px-3.5 py-3 fade-in slide-in-from-bottom-1">
       <SectionHeader
         title="Kitchen Equipment"
-        countLabel={`${items.length} items`}
+        countLabel={`${total > items.length ? `${items.length} of ${total}` : items.length} items`}
         subtitle={actionDetail}
       />
       <div className="divide-y divide-border">
@@ -179,6 +179,7 @@ export function KitchenEquipmentView({
           />
         ))}
       </div>
+      {total > items.length && <PartialListNote />}
     </div>
   );
 }

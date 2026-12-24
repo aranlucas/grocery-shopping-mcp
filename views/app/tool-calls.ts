@@ -8,6 +8,7 @@ import {
   type ShoppingListContent,
   type ShoppingListItemData,
   type ShoppingListSummaryData,
+  type ShoppingListsContent,
   type ToolCall,
   callTool,
   parseToolResult,
@@ -235,23 +236,58 @@ export async function callForView(
   return data;
 }
 
+type ShoppingListsPageArgs = Pick<ShoppingListsContent, "name" | "includeArchived"> & {
+  offset?: number;
+};
+
+/** Loads every saved list, one page after another. */
 export async function loadShoppingLists(
   app: Parameters<typeof callTool>[0],
+  offset?: number,
 ): Promise<ShoppingListSummaryData[]> {
+  const { lists, nextOffset } = await loadShoppingListsPage(app, { offset });
+  const rest = nextOffset === undefined ? [] : await loadShoppingLists(app, nextOffset);
+
+  return mergeLists(lists, rest);
+}
+
+/** A list saved between two reads moves, so the next page can repeat one already loaded. */
+export function mergeLists(
+  loaded: ShoppingListSummaryData[],
+  next: ShoppingListSummaryData[],
+): ShoppingListSummaryData[] {
+  const ids = new Set(loaded.map((list) => list.id));
+
+  return [...loaded, ...next.filter((list) => !ids.has(list.id))];
+}
+
+/** Loads one page of saved lists. The last page has no `nextOffset`. */
+export async function loadShoppingListsPage(
+  app: Parameters<typeof callTool>[0],
+  args: ShoppingListsPageArgs,
+): Promise<ShoppingListsContent> {
   const data = await callForView(
     app,
-    { name: "get_shopping_list", arguments: {} },
+    { name: "get_shopping_list", arguments: args },
     "Could not load your lists",
   );
 
-  return data.view === "shopping_lists" ? data.lists : [];
+  if (data.view !== "shopping_lists") {
+    return { view: "shopping_lists", lists: [] };
+  }
+
+  if (data.nextOffset !== undefined && data.nextOffset <= (args.offset ?? 0)) {
+    throw new Error("The next page of your lists was not returned.");
+  }
+
+  return data;
 }
 
-/** Deletes one saved list and returns the lists that remain. */
+/** Deletes one saved list and returns the first page of those that remain. */
 export async function deleteShoppingList(
   app: Parameters<typeof callTool>[0],
   listId: string,
-): Promise<ShoppingListSummaryData[]> {
+): Promise<ShoppingListsContent> {
   const result = await callTool(app, { name: "delete_shopping_list", arguments: { listId } });
 
   if (result.isError) {
@@ -265,7 +301,7 @@ export async function deleteShoppingList(
     throw new Error("The list was deleted, but your lists could not be reloaded. Reopen them.");
   }
 
-  return data.lists;
+  return data;
 }
 
 export async function openShoppingList(
