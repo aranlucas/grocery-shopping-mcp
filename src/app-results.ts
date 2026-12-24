@@ -1,6 +1,7 @@
 import { DEAL_CATEGORIES } from "./utils/deal-category.js";
 import type { McpSchema } from "effect/ai";
 import { Predicate, Result, Schema } from "effect";
+import { CHECK_STATUSES, SWAP_NOTES } from "./domain/list-check.js";
 import { mealPlanSchema } from "./domain/meal-plan.js";
 
 const APP_VIEW_META_KEY = "dev.aranlucas/view";
@@ -110,6 +111,36 @@ const shoppingListSummarySchema = Schema.Struct({
   name: Schema.String,
   itemCount: Schema.Finite,
   updatedAt: Schema.String,
+});
+
+const stockSchema = Schema.Literals(["high", "low"]);
+
+const checkedItemSchema = Schema.Struct({
+  id: Schema.String,
+  productName: Schema.String,
+  upc: Schema.optional(Schema.String),
+  quantity: Schema.Finite,
+  notes: Schema.optional(Schema.String),
+  status: Schema.Literals(CHECK_STATUSES),
+  stock: Schema.optional(stockSchema),
+  savedPrice: Schema.optional(Schema.Finite),
+  currentPrice: Schema.optional(Schema.Finite),
+  size: Schema.optional(Schema.String),
+  unitPrice: Schema.optional(Schema.String),
+  swaps: Schema.mutable(
+    Schema.Array(
+      Schema.Struct({
+        upc: Schema.String,
+        name: Schema.String,
+        size: Schema.String,
+        price: Schema.Finite,
+        unitPrice: Schema.optional(Schema.String),
+        stock: Schema.optional(stockSchema),
+        saving: Schema.optional(Schema.Finite),
+      }),
+    ),
+  ),
+  swapNote: Schema.optional(Schema.Literals(SWAP_NOTES)),
 });
 
 const orderItemSchema = Schema.Struct({
@@ -243,6 +274,22 @@ export const appPayloadSchemas = {
       Schema.Struct({ storeId: Schema.String, modality: Schema.Literals(["PICKUP", "DELIVERY"]) }),
     ),
   }),
+  check_shopping_list: Schema.Struct({
+    listId: Schema.String,
+    name: Schema.String,
+    storeId: Schema.String,
+    storeName: Schema.optional(Schema.String),
+    modality: Schema.Literals(["PICKUP", "DELIVERY"]),
+    items: Schema.mutable(Schema.Array(checkedItemSchema)),
+    totals: Schema.Struct({
+      saved: Schema.Finite,
+      savedCount: Schema.Finite,
+      current: Schema.Finite,
+      currentCount: Schema.Finite,
+      change: Schema.Finite,
+      changeCount: Schema.Finite,
+    }),
+  }),
   shopping_lists: Schema.Struct({ lists: Schema.mutable(Schema.Array(shoppingListSummarySchema)) }),
   add_shopping_list_to_cart: cartResultSchema,
   record_order: Schema.Struct({
@@ -301,6 +348,8 @@ export type PantryListContent = Extract<AppData, { view: "pantry" }>;
 export type KitchenEquipmentContent = Extract<AppData, { view: "kitchen_equipment" }>;
 
 export type ShoppingListContent = Extract<AppData, { view: "create_shopping_list" }>;
+
+export type ListCheckContent = Extract<AppData, { view: "check_shopping_list" }>;
 
 export type AddShoppingListToCartContent = Extract<AppData, { view: "add_shopping_list_to_cart" }>;
 

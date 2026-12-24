@@ -42,6 +42,20 @@ grep -c 'Failed to load view' $OUT/vite.log
 
 Expect exit **3** without a token and for a shopper with no linked Kroger account, **0** for the listing, and **5** (`NOT_FOUND`) for shopping before a store is set. The next search returns two milks, leaves out the out-of-stock one, and reports no results for `unobtainium`. `--app-info` shows `hasApp: true`. The view is hundreds of kilobytes of HTML, with 0 load failures.
 
+## Check a list and swap
+
+Milk was saved below today's price, and the Fairlife milk is out of stock.
+
+```sh
+LIST=$(call create_shopping_list '{"name":"Check","items":[{"upc":"0001111042850","productName":"Whole milk","quantity":2,"price":3.99},{"upc":"0081121202230","productName":"Fairlife milk"},{"productName":"Herbs"}]}' | grep -o 'list_[0-9a-f]\{32\}' | head -1)
+call check_shopping_list "{\"listId\":\"$LIST\"}" | tee $OUT/check.json
+ITEM=$(jq -r '.result.structuredContent.items[1].id' $OUT/check.json)
+call update_shopping_list "{\"listId\":\"$LIST\",\"change\":[{\"itemId\":\"$ITEM\",\"replacesUpc\":\"0081121202230\",\"upc\":\"0001111041700\",\"productName\":\"Kroger 2% Reduced Fat Milk\",\"price\":3.99}]}"
+call check_shopping_list "{\"listId\":\"$LIST\"}"
+```
+
+Expect `price_up`, `out_of_stock` with one swap that saves $0.80, and `needs_match`. After the swap, the second item is `available` and the others are unchanged. No cart write is logged.
+
 ## Try to break the cart
 
 A cart write must never happen twice. `0000000000500` makes the stub accept the write and lose the reply.

@@ -4,6 +4,7 @@ import {
   type AddShoppingListToCartContent,
   type AddShoppingListToCartArgs,
   type AppData,
+  type ListCheckContent,
   type ShoppingListContent,
   type ShoppingListItemData,
   type ShoppingListSummaryData,
@@ -277,6 +278,46 @@ export async function openShoppingList(
   }
 
   return data;
+}
+
+/** Re-reads a saved list's prices and stock at its store. Changes nothing. */
+export async function checkShoppingList(
+  app: Parameters<typeof callTool>[0],
+  listId: string,
+  modality?: ListCheckContent["modality"],
+): Promise<ListCheckContent> {
+  const data = await callForView(
+    app,
+    { name: "check_shopping_list", arguments: modality ? { listId, modality } : { listId } },
+    "Could not check that list",
+  );
+
+  if (data.view !== "check_shopping_list") {
+    throw new Error("Could not check that list");
+  }
+
+  return data;
+}
+
+export type ListSwap = {
+  listId: string;
+  itemId: string;
+  replacesUpc?: string;
+  upc: string;
+  productName: string;
+  price: number;
+};
+
+/** Replaces one item's product. The server refuses if the item no longer holds `replacesUpc`. */
+export async function swapShoppingListItem(
+  app: Parameters<typeof callTool>[0],
+  { listId, ...change }: ListSwap,
+): Promise<void> {
+  await callForView(
+    app,
+    { name: "update_shopping_list", arguments: { listId, change: [change] } },
+    "Could not swap that item",
+  );
 }
 
 export type ShoppingListItemEdit = {

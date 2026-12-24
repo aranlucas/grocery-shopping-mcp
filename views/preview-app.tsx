@@ -6,11 +6,14 @@ import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } f
 import {
   type AppData,
   appResult,
+  type ListCheckContent,
   type ProductSearchResultsContent,
   type ShoppingListContent,
   type ShoppingListsContent,
   type WeeklyDealsContent,
 } from "../src/app-results.js";
+import { checkTotals } from "../src/domain/list-check.js";
+import { ListCheckView } from "./app/views/list-check.js";
 import { ProductSearchView } from "./app/views/product-search.js";
 import { ShoppingListView } from "./app/views/shopping-list.js";
 import { ShoppingListsView } from "./app/views/shopping-lists.js";
@@ -177,6 +180,85 @@ const LIST: ShoppingListContent = {
   ],
 };
 
+const CHECK_ITEMS: ListCheckContent["items"] = [
+  {
+    id: "item-1",
+    productName: "Fresh organic strawberries",
+    upc: "0001111000001",
+    quantity: 2,
+    notes: "Choose ripe berries for breakfast and the spinach salad.",
+    status: "price_up",
+    stock: "high",
+    savedPrice: 3.99,
+    currentPrice: 5.49,
+    size: "1 lb",
+    unitPrice: "$0.343/oz",
+    swaps: [
+      {
+        upc: "0001111000011",
+        name: "Driscoll's Organic Strawberries",
+        size: "16 oz",
+        price: 4.49,
+        unitPrice: "$0.281/oz",
+        stock: "high",
+        saving: 2,
+      },
+    ],
+  },
+  {
+    id: "item-2",
+    productName: "Boneless skinless chicken breasts, family pack",
+    upc: "0001111000005",
+    quantity: 1,
+    notes: "Enough for two dinners. Freeze half after shopping.",
+    status: "out_of_stock",
+    savedPrice: 11.49,
+    currentPrice: 11.49,
+    size: "1 each",
+    swaps: [],
+    swapNote: "size_unknown",
+  },
+  {
+    id: "item-3",
+    productName: "Greek yogurt, plain and unsweetened",
+    upc: "0001111000006",
+    quantity: 3,
+    status: "available",
+    stock: "high",
+    currentPrice: 1.25,
+    size: "5.3 oz",
+    unitPrice: "$0.236/oz",
+    swaps: [],
+  },
+  {
+    id: "item-4",
+    productName: "Brown jasmine rice",
+    upc: "0001111000007",
+    quantity: 1,
+    status: "unknown",
+    savedPrice: 3.29,
+    swaps: [],
+  },
+];
+
+/** The first check flags items; "all clear" shows a list with nothing to review. */
+function previewCheck(items: ListCheckContent["items"]): ListCheckContent {
+  return {
+    view: "check_shopping_list",
+    listId: "preview-list",
+    name: "Dinner for the week",
+    storeId: "70500847",
+    storeName: "QFC University Village",
+    modality: "PICKUP",
+    items,
+    totals: checkTotals(items),
+  };
+}
+
+const CHECK = previewCheck(CHECK_ITEMS);
+
+const CLEAR_CHECK = previewCheck(CHECK_ITEMS.filter((item) => item.status === "available"));
+
 const LISTS: ShoppingListsContent = {
   view: "shopping_lists",
   lists: [
@@ -214,15 +296,22 @@ function updatePreviewList(
           return item;
         }
 
-        return Object.assign(
-          {},
-          item,
-          change.checked === undefined ? {} : { checked: change.checked },
-          change.quantity === undefined ? {} : { quantity: Number(change.quantity) },
-        );
+        const { checked, quantity, upc, price, productName } = change;
+
+        return {
+          ...item,
+          checked: checked ?? item.checked,
+          quantity: quantity === undefined ? item.quantity : Number(quantity),
+          productName: productName ?? item.productName,
+          upc: upc ?? item.upc,
+          price: price === undefined ? item.price : Number(price),
+        };
       }),
   };
 }
+
+/** Views that open one another, as they do in a host. */
+const LIST_VIEWS = new Set(["list", "lists", "check", "clear"]);
 
 export function Preview() {
   const [view, setView] = useState("deals");
@@ -245,7 +334,7 @@ export function Preview() {
     setView(next);
     listRef.current = LIST;
     listsRef.current = LISTS;
-    setListData(next === "lists" ? LISTS : LIST);
+    setListData({ lists: LISTS, check: CHECK, clear: CLEAR_CHECK }[next] ?? LIST);
   }, []);
 
   const handleTheme = useCallback(
@@ -326,6 +415,10 @@ export function Preview() {
                 ...appResult("create_shopping_list", listRef.current),
               }
             : { content: [], ...appResult("shopping_lists", listsRef.current) };
+        }
+
+        if (call.name === "check_shopping_list") {
+          return { content: [], ...appResult("check_shopping_list", CHECK) };
         }
 
         if (call.name === "delete_shopping_list") {
@@ -459,6 +552,8 @@ export function Preview() {
               <option value="products">Products</option>
               <option value="list">Shopping list</option>
               <option value="lists">All lists</option>
+              <option value="check">List check</option>
+              <option value="clear">List check, all clear</option>
               <option value="empty">Empty deals</option>
               <option value="failed">Failed search</option>
               <option value="loading">Loading</option>
@@ -496,10 +591,13 @@ export function Preview() {
         {view === "empty" && <WeeklyDealsView data={emptyDeals} app={app} canCallTools />}
         {view === "products" && <ProductSearchView data={PRODUCTS} app={app} canCallTools />}
         {view === "failed" && <ProductSearchView data={failedProducts} app={app} canCallTools />}
-        {(view === "list" || view === "lists") && listData?.view === "create_shopping_list" && (
+        {LIST_VIEWS.has(view) && listData?.view === "create_shopping_list" && (
           <ShoppingListView data={listData} setData={setListData} app={app} canCallTools />
         )}
-        {(view === "list" || view === "lists") && listData?.view === "shopping_lists" && (
+        {LIST_VIEWS.has(view) && listData?.view === "check_shopping_list" && (
+          <ListCheckView data={listData} setData={setListData} app={app} canCallTools />
+        )}
+        {LIST_VIEWS.has(view) && listData?.view === "shopping_lists" && (
           <ShoppingListsView data={listData} setData={setListData} app={app} canCallTools />
         )}
         {view === "loading" && <ProductSearchSkeleton />}

@@ -287,8 +287,9 @@ export function makeStorage(overrides: Partial<TestStorage> = {}): TestStorage {
  */
 export function makeProductService(
   nameByUpc: Record<string, string> = {},
-): Pick<ProductService, "getProduct" | "enrichProductNames" | "resolveProducts"> {
+): Pick<ProductService, "getProduct" | "enrichProductNames" | "readAtStore" | "resolveProducts"> {
   return {
+    readAtStore: () => Effect.succeed(new Map()),
     getProduct: () =>
       Effect.die(new Error("ProductService.getProduct stub not configured for this test")),
     enrichProductNames: (upcs: string[]) =>
@@ -302,7 +303,10 @@ export type ToolTestContext = {
   cartClient: KrogerClients["cartClient"];
   productClient: KrogerClients["productClient"];
   locationClient: KrogerClients["locationClient"];
-  productService: Pick<ProductService, "getProduct" | "enrichProductNames" | "resolveProducts">;
+  productService: Pick<
+    ProductService,
+    "getProduct" | "enrichProductNames" | "readAtStore" | "resolveProducts"
+  >;
   storage: TestStorage;
   updateInventory: ShoppingStore["updateInventory"];
   carts: CartStore;

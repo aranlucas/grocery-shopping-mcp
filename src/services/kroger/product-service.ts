@@ -25,6 +25,28 @@ type ResolvedProducts = { results: ProductSearchResult[]; exactUpcs: Set<string>
 
 type Product = ProductComponents["schemas"]["products.productModel"];
 
+/** `not_found` is Kroger's answer that it has no such product; `failed` is no answer. */
+export type StoreLookup =
+  | { status: "found"; product: Product }
+  | { status: "not_found" }
+  | { status: "failed"; error: AppError };
+
+/**
+ * Kroger documents up to 50 product IDs per request, but its default page is 10
+ * and the cache key, which holds the URL, must fit KV's 512 bytes.
+ */
+const UPCS_PER_REQUEST = 20;
+
+/** Kroger rejected the batch itself, so asking for one product at a time may still work. */
+function isBatchRejected(error: AppError): boolean {
+  return error._tag === "ApiError" && (error.status === 400 || error.status === 404);
+}
+
+/** Kroger leaves out price, stock and fulfillment when a reply is not for a store. */
+function hasStoreData(product: Product): boolean {
+  return product.items?.[0]?.fulfillment !== undefined;
+}
+
 /**
  * Owns normalized, ordered product resolution and bounded enrichment. Provider
  * records and partial failures stay intact so comparison and purchase callers
@@ -53,6 +75,93 @@ export class ProductService {
             : Effect.fail(notFoundError(`No information found for UPC: ${upc}`)),
         ),
       );
+  }
+
+  /**
+   * Read exact products at one store in batches. A product the batch leaves out,
+   * or returns without store data, is read alone before it counts as not found.
+   * Makes at most `maxRequests`; products past that are reported as failed.
+   */
+  readAtStore(
+    upcs: string[],
+    locationId: string,
+    maxRequests: number,
+  ): Effect.Effect<Map<string, StoreLookup>> {
+    const unique = [...new Set(upcs)];
+
+    const batches = Array.from({ length: Math.ceil(unique.length / UPCS_PER_REQUEST) }, (_, i) =>
+      unique.slice(i * UPCS_PER_REQUEST, (i + 1) * UPCS_PER_REQUEST),
+    );
+
+    const lookups = new Map<string, StoreLookup>();
+
+    const readBatch = (batch: string[]) =>
+      this.productClient
+        .GET(
+          "/v1/products",
+          {
+            params: {
+              query: {
+                "filter.productId": batch.join(","),
+                "filter.locationId": locationId,
+                "filter.limit": batch.length,
+              },
+            },
+          },
+          "read list products",
+        )
+        .pipe(
+          Effect.match({
+            onSuccess: (data) => {
+              for (const product of data?.data ?? []) {
+                const upc = (product.upc ?? product.productId ?? "").trim().padStart(13, "0");
+
+                if (batch.includes(upc) && hasStoreData(product)) {
+                  lookups.set(upc, { status: "found", product });
+                }
+              }
+            },
+            onFailure: (error) => {
+              if (!isBatchRejected(error)) {
+                for (const upc of batch) {
+                  lookups.set(upc, { status: "failed", error });
+                }
+              }
+            },
+          }),
+        );
+
+    const readOne = (upc: string) =>
+      this.getProduct(upc, locationId).pipe(
+        Effect.match({
+          onSuccess: (product): StoreLookup => ({ status: "found", product }),
+          onFailure: (error): StoreLookup =>
+            error._tag === "NotFoundError" || (error._tag === "ApiError" && error.status === 404)
+              ? { status: "not_found" }
+              : { status: "failed", error },
+        }),
+        Effect.tap((lookup) => Effect.sync(() => lookups.set(upc, lookup))),
+      );
+
+    return Effect.gen(function* () {
+      yield* mapCatalogRequests(batches, readBatch);
+
+      const unresolved = unique.filter((upc) => !lookups.has(upc));
+      const allowed = Math.max(0, maxRequests - batches.length);
+
+      yield* mapCatalogRequests(unresolved.slice(0, allowed), readOne);
+
+      for (const upc of unresolved.slice(allowed)) {
+        lookups.set(upc, {
+          status: "failed",
+          error: validationError(
+            "Too many products needed their own lookup. Check a shorter list.",
+          ),
+        });
+      }
+
+      return lookups;
+    });
   }
 
   resolveProducts(

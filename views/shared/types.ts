@@ -10,6 +10,7 @@ export type {
   DealData,
   KitchenEquipmentContent,
   KitchenEquipmentItemData,
+  ListCheckContent,
   LocationData,
   MealPlanContent,
   MealPlansContent,
@@ -33,6 +34,7 @@ export { parseAppResult as parseToolResult } from "../../src/app-results.js";
 
 import type {
   AddShoppingListToCartArgs,
+  CheckShoppingListArgs,
   CreateShoppingListArgs,
   DeleteShoppingListArgs,
   GetShoppingListArgs,
@@ -53,6 +55,7 @@ export type ToolCall =
   | { name: "update_meal_plan"; arguments: (typeof updateMealPlanInputSchema)["Encoded"] }
   | { name: "prepare_meal_plan"; arguments: (typeof prepareMealPlanInputSchema)["Encoded"] }
   | { name: "add_shopping_list_to_cart"; arguments: AddShoppingListToCartArgs }
+  | { name: "check_shopping_list"; arguments: CheckShoppingListArgs }
   | { name: "create_shopping_list"; arguments: CreateShoppingListArgs }
   | { name: "get_shopping_list"; arguments: GetShoppingListArgs }
   | { name: "update_shopping_list"; arguments: UpdateShoppingListArgs }

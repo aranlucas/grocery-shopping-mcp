@@ -13,7 +13,7 @@ import { Button } from "../../shared/ui/button";
 import { ActionButton, CartActionControl, SectionHeader } from "../../shared/components.js";
 import { useResettableState } from "../../shared/hooks.js";
 import { EmptyState } from "../../shared/status.js";
-import { editShoppingListItem, recordPurchase } from "../tool-calls.js";
+import { checkShoppingList, editShoppingListItem, recordPurchase } from "../tool-calls.js";
 import { keyedShoppingItems } from "../shopping-item-keys.js";
 import { useCartAction } from "../use-cart-action.js";
 
@@ -350,6 +350,7 @@ type ShoppingListFeedbackProps = {
   recorded: boolean;
   purchaseError: string | null;
   matchError: string | null;
+  checkError: string | null;
   canCallTools: boolean;
 };
 
@@ -358,6 +359,7 @@ function ShoppingListFeedback({
   recorded,
   purchaseError,
   matchError,
+  checkError,
   canCallTools,
 }: ShoppingListFeedbackProps) {
   return (
@@ -381,6 +383,11 @@ function ShoppingListFeedback({
       {matchError && (
         <p role="alert" className="mbs-3 text-sm text-red-600">
           {matchError}
+        </p>
+      )}
+      {checkError && (
+        <p role="alert" className="mbs-3 text-sm text-red-600">
+          {checkError}
         </p>
       )}
       {!canCallTools && (
@@ -417,6 +424,26 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
   );
 
   const [purchaseError, setPurchaseError] = useResettableState(listId, (): string | null => null);
+
+  const [checkState, setCheckState] = useResettableState(
+    listId,
+    (): "idle" | "loading" | "error" => "idle",
+  );
+
+  const [checkError, setCheckError] = useResettableState(listId, (): string | null => null);
+
+  const handleCheck = useCallback(async () => {
+    setCheckState("loading");
+    setCheckError(null);
+
+    try {
+      // On success the check replaces this view.
+      setData?.(await checkShoppingList(app, listId));
+    } catch (error) {
+      setCheckState("error");
+      setCheckError(error instanceof Error ? error.message : "Could not check that list");
+    }
+  }, [app, listId, setData, setCheckState, setCheckError]);
 
   const readyItems = useMemo(() => items.filter((item) => Boolean(item.upc)), [items]);
 
@@ -505,6 +532,17 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
                 failLabel="Retry adding to cart"
               />
             )}
+            {readyItems.length > 0 && setData && (
+              <ActionButton
+                state={checkState}
+                onClick={handleCheck}
+                disabled={!canCallTools}
+                idleLabel="Check prices and stock"
+                loadingLabel="Checking…"
+                failLabel="Retry check"
+                variant="secondary"
+              />
+            )}
             {cartDone && (
               <ActionButton
                 state={purchaseState}
@@ -535,6 +573,7 @@ export function ShoppingListView({ data, setData, app, canCallTools }: ShoppingL
             recorded={purchaseState === "done"}
             purchaseError={purchaseError}
             matchError={matchError}
+            checkError={checkError}
             canCallTools={canCallTools}
           />
         </div>

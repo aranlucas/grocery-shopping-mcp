@@ -37,11 +37,15 @@ Signing in links your Kroger account. Clients that need a local proxy can run `p
 1. `search_stores`, then `set_preferred_store`.
 2. `shop_for_items` (up to 10 items, 5 options each) to find products. `search_products` refines or looks up exact UPCs. Neither writes anything.
 3. `create_shopping_list` with the chosen UPCs and package counts. To reuse a saved list, pass a new `name` and its `sourceListId` instead of `items`. The copy starts unchecked, drops old prices and flags pantry matches for review. Edit later with `get_shopping_list` and `update_shopping_list`, and remove with `delete_shopping_list`.
-4. `add_shopping_list_to_cart`, only after the shopper approves.
+4. `check_shopping_list` re-reads the list at its store before you buy: current price, price change, stock and whether each item is still sold, with the new estimated total beside the saved one. It changes nothing. Items it could not read are marked unknown.
+   - For unavailable or pricier items it suggests up to three similar products of a comparable size, compared by unit price. When sizes cannot be compared, it says so and suggests none.
+   - Apply the swaps the shopper picks with `update_shopping_list`, or tap Swap in the app. Each swap edits only its own item and makes a new list version.
+   - One check makes at most 40 Kroger requests and searches for swaps for up to 10 items, unavailable ones first.
+5. `add_shopping_list_to_cart`, only after the shopper approves.
 
 `get_shopping_profile` returns the store, pantry, equipment and recent orders. `update_inventory` changes the pantry, `record_order` logs a finished purchase, and `get_weekly_deals` pages through the whole current ad, or one department of it. To plan meals across conversations, use [saved meal plans](docs/meal-plans.md) (`create_meal_plan`, `get_meal_plan`, `update_meal_plan`, `prepare_meal_plan`).
 
-Prices are estimates. Deal prices come from the printed weekly ad and may need a digital coupon or a minimum quantity. If the ad cannot be read, sale prices from product search stand in, with a warning. A cached ad older than six hours is still shown while it runs, and asking for it refreshes it in the background, a part of its prices at a time, so a price can be older than that. Confirm store, fulfillment, availability and price in Kroger before checkout.
+Prices are estimates, and product data can be up to 10 minutes old. Deal prices come from the printed weekly ad and may need a digital coupon or a minimum quantity. If the ad cannot be read, sale prices from product search stand in, with a warning. A cached ad older than six hours is still shown while it runs, and asking for it refreshes it in the background, a part of its prices at a time, so a price can be older than that. Confirm store, fulfillment, availability and price in Kroger before checkout.
 
 ## Cart safety
 
