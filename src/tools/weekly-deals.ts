@@ -14,7 +14,7 @@ import {
 } from "../services/weekly-deals/format.js";
 import { selectDeals } from "../services/weekly-deals/paging.js";
 import { DEAL_CATEGORIES } from "../utils/deal-category.js";
-import { formatWeeklyDealsMarkdown } from "../utils/format-response.js";
+import { formatWeeklyDealsMarkdown, RETAILER_TEXT_NOTICE } from "../utils/format-response.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
 import { storeIdSchema } from "../domain/shopping-schemas.js";
 
@@ -125,12 +125,14 @@ export function formatWeeklyDealsToolResponse(
       {
         type: "text" as const,
         text:
+          (deals.length > 0 ? `${RETAILER_TEXT_NOTICE}\n` : "") +
           formatWeeklyDealsMarkdown(
             deals,
             validFrom,
             validTill,
             formatWeeklyDealWarnings(result.warnings),
-          ) + formatDealsPage(deals.length, selected.total, selected.nextOffset),
+          ) +
+          formatDealsPage(deals.length, selected.total, selected.nextOffset),
       },
     ],
     ...appResult("get_weekly_deals", {

@@ -21,6 +21,9 @@ export function getPantryForFlags(pantry: PantryReader): Effect.Effect<PantryIte
   return pantry.getAll().pipe(Effect.catchCause(() => Effect.succeed([])));
 }
 
+/** Starts a flag that quotes the ad. */
+export const RELATED_AD = "related ad: ";
+
 /**
  * Best-effort weekly-deals lookup for line-item flags. Reads the KV cache
  * `get_weekly_deals` populates
@@ -62,7 +65,7 @@ export function dealFlagLabel(requestedName: string, deals: Deal[]): string | un
   }
 
   // Names the ad item: a loose title match must not read as this product's price.
-  return `related ad: ${[deal.title, deal.price].filter(Boolean).join(", ")}`;
+  return `${RELATED_AD}${[deal.title, deal.price].filter(Boolean).join(", ")}`;
 }
 
 export function itemFlagLabels(

@@ -11,7 +11,7 @@ import {
   MAX_TEXT_TERMS,
   isUpcTerm,
 } from "../services/kroger/catalog-workload.js";
-import { formatProductSearchMarkdown } from "../utils/format-response.js";
+import { formatProductSearchMarkdown, RETAILER_TEXT_NOTICE } from "../utils/format-response.js";
 import { storage } from "../utils/result.js";
 import type { PreferredLocationStore } from "../utils/shopping-store.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
@@ -125,7 +125,11 @@ export function registerProductTools(
           return yield* Effect.fail(failure.error);
         }
 
-        const text = `${locationId ? "" : `${NO_STORE_NOTICE}\n\n`}${formatProductSearchMarkdown(results, { includeLocation, exactUpcs })}`;
+        const text = [
+          ...(locationId ? [] : [`${NO_STORE_NOTICE}\n`]),
+          ...(totalProducts > 0 ? [RETAILER_TEXT_NOTICE] : []),
+          formatProductSearchMarkdown(results, { includeLocation, exactUpcs }),
+        ].join("\n");
 
         // A single exact lookup opens the product detail view in the app.
         const [only] = results;

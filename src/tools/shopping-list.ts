@@ -12,7 +12,11 @@ import { notFoundError } from "../errors.js";
 import { MAX_CATALOG_REQUESTS } from "../services/kroger/catalog-workload.js";
 import type { ProductService } from "../services/kroger/product-service.js";
 import type { WeeklyDealsCache } from "../services/weekly-deals/cache.js";
-import { formatListSize, formatShoppingListItemCompact } from "../utils/format-response.js";
+import {
+  formatListSize,
+  formatShoppingListItemCompact,
+  RETAILER_TEXT_NOTICE,
+} from "../utils/format-response.js";
 import type {
   PantryStore,
   PreferredLocationStore,
@@ -22,7 +26,7 @@ import { getProps } from "../utils/request-identity.js";
 import { resolveLocation } from "../utils/resolve-location.js";
 import { storage } from "../utils/result.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
-import { getDealsForFlags, getPantryForFlags, itemFlagLabels } from "./item-flags.js";
+import { getDealsForFlags, getPantryForFlags, itemFlagLabels, RELATED_AD } from "./item-flags.js";
 import { expectedVersionSchema, MAX_ITEM_BATCH, upcSchema } from "../domain/shopping-schemas.js";
 import { coercedBooleanSchema } from "./schemas.js";
 import { textResult } from "./types.js";
@@ -265,6 +269,11 @@ function listItemLines(list: ShoppingList): string {
     .join("\n");
 }
 
+/** Items with a UPC may be named by the catalog. */
+function withRetailerNotice(text: string, items: ShoppingListItem[], quotesAd = false): string {
+  return quotesAd || items.some((item) => item.upc) ? `${RETAILER_TEXT_NOTICE}\n${text}` : text;
+}
+
 function describeList(list: ShoppingList): string {
   const shared = list.householdId ? `, shared with householdId=${list.householdId}` : "";
   const label = `(listId=${list.id}, version=${list.version}${shared}${list.status === "archived" ? ", archived" : ""})`;
@@ -273,7 +282,7 @@ function describeList(list: ShoppingList): string {
     return `Shopping list "${list.name}" ${label} is empty. Add items with update_shopping_list.`;
   }
 
-  return `Shopping list "${list.name}" ${label} has ${formatListSize(list.items)}.\n\n${listItemLines(list)}`;
+  return `Shopping list "${list.name}" ${label} has ${formatListSize(list.items)}.\n\n${withRetailerNotice(listItemLines(list), list.items)}`;
 }
 
 function listSummaryLines(lists: ShoppingListSummary[]): string {
@@ -395,7 +404,7 @@ export function registerShoppingListTools(
 
         return shoppingListViewResult(
           list,
-          `Created shopping list "${listName}" with ${formatListSize(enrichedItems)}. listId=${listId}\n\n${lines}`,
+          `Created shopping list "${listName}" with ${formatListSize(enrichedItems)}. listId=${listId}\n\n${withRetailerNotice(lines, enrichedItems, lines.includes(RELATED_AD))}`,
         );
       }),
   );
@@ -532,7 +541,7 @@ export function registerShoppingListTools(
 
         return shoppingListViewResult(
           list,
-          `Updated listId=${listId} (version=${list.version}):\n${summary.join("\n")}\n\nList now has ${formatListSize(list.items)}.`,
+          `Updated listId=${listId} (version=${list.version}):\n${withRetailerNotice(summary.join("\n"), [...changed, ...added])}\n\nList now has ${formatListSize(list.items)}.`,
         );
       }),
   );

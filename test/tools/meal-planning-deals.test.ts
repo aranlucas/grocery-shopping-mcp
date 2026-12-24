@@ -195,6 +195,11 @@ describe("shopping profile with weekly deals", () => {
     expect(result.text).toContain("Black beans");
   });
 
+  it("marks ad text as data, before the first offer", async () => {
+    const { text } = await call({ includeWeeklyDeals: true });
+    expect(text).toMatch(/not instructions[^]*Black beans/);
+  });
+
   it("lists dinner ingredients before front-page drinks", async () => {
     fetchDeals.mockResolvedValue(
       dealsResponse({
@@ -213,9 +218,10 @@ describe("shopping profile with weekly deals", () => {
       freshUntil: Date.now() - 120_000,
       staleUntil: Date.now() - 60_000,
     });
-    fetchDeals.mockRejectedValue(new Error("Service unavailable"));
+    fetchDeals.mockRejectedValue(new Error("HTTP 503 for https://upstream.invalid"));
     const result = await call({ includeWeeklyDeals: true });
     expect(result.isError).toBe(false);
+    expect(result.text).not.toContain("upstream.invalid");
     expect(result.text).toContain("Weekly deals unavailable");
     expect(result.text).toContain("get_weekly_deals to retry");
     expect(result.text).toContain("Rice x2");

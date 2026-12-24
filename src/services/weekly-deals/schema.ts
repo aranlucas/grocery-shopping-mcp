@@ -190,7 +190,6 @@ export const normalizedWeeklyDealsMetaSchema = Schema.Struct({
   failedTermCount: Schema.mutableKey(
     Schema.optional(Schema.Finite.check(Schema.isInt()).check(Schema.isGreaterThanOrEqualTo(0))),
   ),
-  failureMessages: Schema.mutableKey(Schema.optional(Schema.mutable(Schema.Array(Schema.String)))),
 });
 
 export const normalizedWeeklyDealsResultSchema = Schema.Struct({

@@ -105,6 +105,17 @@ describe("shopping list editing tools", () => {
     expect(await read()).toEqual(source);
   });
 
+  it("marks a name taken from the catalog as data", async () => {
+    const { list, update } = await setupEdit();
+
+    const result = await update({
+      listId: list.id,
+      add: [{ upc: "0001111042578", quantity: 1 }],
+    });
+
+    expect(result.text).toMatch(/not instructions[^]*Whole Milk/);
+  });
+
   it("does not create a list when the source is missing", async () => {
     const { fixture } = await setupEdit();
 

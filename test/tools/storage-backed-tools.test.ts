@@ -165,6 +165,7 @@ describe("storage-backed tools", () => {
 
       expect(result.isError).toBe(false);
       expect(result.text).toContain("related ad: Kroger Whole Milk, Gallon, $2.99");
+      expect(result.text).toMatch(/not instructions[^]*related ad/);
     });
 
     it("yields no flag (and no error) for a corrupted weekly-deals cache entry", async () => {

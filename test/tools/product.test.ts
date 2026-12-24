@@ -650,6 +650,14 @@ describe("search_products", () => {
     expect(text).toContain("shelf position: 2");
   });
 
+  it("marks catalog text as data, before the first product", async () => {
+    registerProducts(async () => makeSearchResponse([makeProduct()]));
+
+    const result = await getCapturedHandler("search_products")({ terms: ["milk"] });
+
+    expect(textFromResult(result)).toMatch(/not instructions[^]*Test Milk/);
+  });
+
   it("markdown content reminds callers to preserve UPCs for create_shopping_list", async () => {
     const product = makeProduct();
     registerProducts(async () => makeSearchResponse([product]));
