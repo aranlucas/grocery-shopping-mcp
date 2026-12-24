@@ -224,7 +224,7 @@ importers:
     devDependencies:
       '@aranlucas/oxforge':
         specifier: 0.4.0
-        version: 0.4.0(@shadcn/lint@0.2.5)(oxfmt@0.84.0)(oxlint-tailwindcss@1.17.4)(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
+        version: 0.4.0(@shadcn/lint@0.2.5)(oxfmt@0.84.0)(oxlint-tailwindcss@1.18.0)(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
       '@base-ui/react':
         specifier: ^1.10.0
         version: 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -304,8 +304,8 @@ importers:
         specifier: 1.99.0
         version: 1.99.0(oxlint-tsgolint@7.1.2000)
       oxlint-tailwindcss:
-        specifier: 1.17.4
-        version: 1.17.4
+        specifier: 1.18.0
+        version: 1.18.0
       oxlint-tsgolint:
         specifier: ^7.1.2000
         version: 7.1.2000
@@ -3713,8 +3713,8 @@ packages:
       vite-plus:
         optional: true
 
-  oxlint-tailwindcss@1.17.4:
-    resolution: {integrity: sha512-yicwJObqyNH9LwX2v91yg82gbhHC9VbZHlxBZ8nTaGz1ZqcmtPMfJqoxvAJ109YZcvPJN7ae1uXuhySK2BMyuQ==}
+  oxlint-tailwindcss@1.18.0:
+    resolution: {integrity: sha512-LfTCLaSQAs2YB2NYikv+X15JNLy6+ZlouLKy4PfDaMXdni2zcDQI5MIfXPJXHL92JXQJOWkg5kjvLwdKqkICgA==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   oxlint-tsgolint@7.1.2000:
@@ -4315,7 +4315,7 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@aranlucas/oxforge@0.4.0(@shadcn/lint@0.2.5)(oxfmt@0.84.0)(oxlint-tailwindcss@1.17.4)(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))':
+  '@aranlucas/oxforge@0.4.0(@shadcn/lint@0.2.5)(oxfmt@0.84.0)(oxlint-tailwindcss@1.18.0)(oxlint-tsgolint@7.1.2000)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))':
     dependencies:
       '@aranlucas/oxlint-plugin-anti-slop': 0.1.2(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
       '@oxlint/plugins': 1.99.0
@@ -4323,7 +4323,7 @@ snapshots:
       oxlint: 1.99.0(oxlint-tsgolint@7.1.2000)
     optionalDependencies:
       '@shadcn/lint': 0.2.5
-      oxlint-tailwindcss: 1.17.4
+      oxlint-tailwindcss: 1.18.0
       oxlint-tsgolint: 7.1.2000
 
   '@aranlucas/oxlint-plugin-anti-slop@0.1.2(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))':
@@ -6798,7 +6798,7 @@ snapshots:
       '@oxfmt/binding-win32-ia32-msvc': 0.84.0
       '@oxfmt/binding-win32-x64-msvc': 0.84.0
 
-  oxlint-tailwindcss@1.17.4:
+  oxlint-tailwindcss@1.18.0:
     dependencies:
       '@tailwindcss/node': 4.3.5
       tailwindcss: 4.3.5
