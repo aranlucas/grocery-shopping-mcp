@@ -603,7 +603,7 @@ describe("meal-plan edits and reviews", () => {
 
     const changed = applyMealPlanChange(plan, { type: "replace_meal", meal });
     expect(changed.meals.slice(1)).toEqual(plan.meals.slice(1));
-    expect(changed.decisions).toEqual(plan.decisions);
+    expect(changed.decisions).toEqual(plan.decisions.filter(({ key }) => key !== beansKey));
     expect(planIngredient(changed, riceKey)).toMatchObject({ requiredQuantity: 2, state: "stale" });
     expect(planIngredient(changed, lentilsKey)).toEqual(planIngredient(plan, lentilsKey));
     expect(planIngredient(changed, JSON.stringify(["pasta", "g"])).state).toBe("unresolved");
@@ -612,11 +612,53 @@ describe("meal-plan edits and reviews", () => {
     ).not.toContain(beansKey);
   });
 
+  it("asks for review again when a removed or replaced meal's ingredient returns", () => {
+    const plan = reviewedPlan();
+    const [bowls] = plan.meals;
+    const removed = applyMealPlanChange(plan, { type: "remove_meal", mealId: "bowls" });
+    const readded = applyMealPlanChange(removed, { type: "add_meal", meal: bowls });
+
+    const replaced = applyMealPlanChange(plan, {
+      type: "replace_meal",
+      meal: { ...bowls, ingredients: [{ name: "Pasta", quantity: 250, unit: "g" }] },
+    });
+
+    const restored = applyMealPlanChange(replaced, { type: "replace_meal", meal: bowls });
+
+    for (const returned of [readded, restored]) {
+      expect(planIngredient(returned, beansKey)).toMatchObject({
+        requiredQuantity: 2,
+        state: "unresolved",
+      });
+      expect(planIngredient(returned, lentilsKey).state).toBe("ready");
+    }
+  });
+
+  it("does not revive a leftover decision in a plan saved before removals dropped them", () => {
+    const plan = reviewedPlan();
+    const [bowls, ...others] = plan.meals;
+    const saved = { ...plan, meals: others };
+    const added = applyMealPlanChange(saved, { type: "add_meal", meal: bowls });
+
+    expect(planIngredient(added, beansKey).state).toBe("unresolved");
+  });
+
+  it("keeps the decision for an ingredient the replacement meal needs in the same amount", () => {
+    const plan = reviewedPlan();
+
+    const changed = applyMealPlanChange(plan, {
+      type: "replace_meal",
+      meal: { ...plan.meals[0], name: "Burritos" },
+    });
+
+    expect(planIngredient(changed, beansKey).state).toBe("ready");
+  });
+
   it("adds and removes meals without turning removed ingredients into purchases", () => {
     const plan = reviewedPlan();
     const removed = applyMealPlanChange(plan, { type: "remove_meal", mealId: "bowls" });
     const resolved = applyMealPlanChange(removed, buyChange(riceKey));
-    expect(resolved.decisions.some((decision) => decision.key === beansKey)).toBe(true);
+    expect(resolved.decisions.some((decision) => decision.key === beansKey)).toBe(false);
     expect(mealPlanItems(resolved).map((item) => item.productName)).not.toContain("Beans");
 
     const meal = Schema.decodeUnknownSync(mealSchema)({
