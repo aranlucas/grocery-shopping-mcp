@@ -43,7 +43,7 @@ Signing in links your Kroger account. Clients that need a local proxy can run `p
    - One check makes at most 40 Kroger requests and searches for swaps for up to 10 items, unavailable ones first.
 5. `add_shopping_list_to_cart`, only after the shopper approves.
 
-`get_households` and `manage_household` let people share lists: create a household, invite by code, join, and remove members. Pass `householdId` when creating or updating a list to share it. See [households and shared lists](docs/shared-library.md) for inputs, results and permissions.
+`get_households` and `manage_household` let people share lists: create a household, invite by code, join, and remove members. Pass `householdId` when creating or updating a list to share it. `get_recipes` and `save_recipe` keep recipes, personal or shared the same way. See [households, shared lists and recipes](docs/shared-library.md) for inputs, results and permissions.
 
 `get_shopping_profile` returns the store, pantry, equipment and recent orders. `update_inventory` adds, uses up or sets exact pantry amounts, `record_order` logs a finished purchase, and `get_weekly_deals` pages through the whole current ad, or one department of it. To plan meals across conversations, use [saved meal plans](docs/meal-plans.md) (`create_meal_plan`, `get_meal_plan`, `update_meal_plan`, `prepare_meal_plan`).
 

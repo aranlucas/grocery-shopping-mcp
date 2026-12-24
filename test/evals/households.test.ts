@@ -4,29 +4,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   contentText,
-  createEvalMcpClient,
   DEFAULT_STORE_ID,
   installKrogerFetchStub,
   type KrogerFetchStub,
 } from "@test/evals/harness.js";
+import { call, change, household, householdSchema, person, refusal } from "@test/evals/people.js";
 import type { ToolArguments } from "@test/v2-tool-handler.js";
 
 type Attempt = [string, ToolArguments];
-
-const householdSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  role: z.string(),
-  members: z.array(
-    z.object({ id: z.string(), name: z.string().nullable(), role: z.string(), isYou: z.boolean() }),
-  ),
-  invites: z.array(z.object({ code: z.string(), usedCount: z.number(), maxUses: z.number() })),
-});
-
-const outcomeSchema = z.object({
-  household: householdSchema.nullable(),
-  invite: z.object({ code: z.string(), expiresAt: z.string() }).optional(),
-});
 
 const listSchema = z.object({
   listId: z.string(),
@@ -57,42 +42,6 @@ beforeEach(() => {
 afterEach(() => {
   kroger.restore();
 });
-
-/** A signed-in shopper with a new identity, calling the real Worker over MCP. */
-async function person(name: string) {
-  const subject = `${name}-${crypto.randomUUID()}`;
-
-  return { subject, client: await createEvalMcpClient(subject) };
-}
-
-async function call(client: Client, name: string, args: ToolArguments) {
-  const result = await client.callTool({ name, arguments: args });
-  expect(result.isError ?? false, JSON.stringify(result.content)).toBe(false);
-
-  return result.structuredContent;
-}
-
-async function refusal(client: Client, name: string, args: ToolArguments) {
-  const result = await client.callTool({ name, arguments: args });
-  expect(result.isError, JSON.stringify(result.content)).toBe(true);
-
-  return z.object({ error: z.object({ code: z.string() }) }).parse(result.structuredContent, {
-    error: () => `${name}: ${JSON.stringify([args, result.content])}`,
-  }).error.code;
-}
-
-const change = async (client: Client, input: ToolArguments) =>
-  outcomeSchema.parse(await call(client, "manage_household", { change: input }));
-
-async function household(client: Client, input: ToolArguments) {
-  const outcome = await change(client, input);
-
-  if (!outcome.household) {
-    throw new Error("Expected a household");
-  }
-
-  return { ...outcome.household, code: outcome.invite?.code ?? "" };
-}
 
 const list = async (client: Client, name: string, args: ToolArguments) =>
   listSchema.parse(await call(client, name, args));
