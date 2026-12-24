@@ -15,6 +15,7 @@ import type { CartStore } from "../utils/cart-store.js";
 
 import { conflictError, mutationOutcomeUnknown, validationError } from "../errors.js";
 import { storage, tryStorage } from "../utils/result.js";
+import { RETAILER_TEXT_NOTICE } from "../utils/format-response.js";
 import { getProps } from "../utils/request-identity.js";
 import { resolveLocation, type ResolvedLocation } from "../utils/resolve-location.js";
 import { APP_VIEW_URI } from "../utils/view-resource.js";
@@ -466,7 +467,7 @@ const handleListIdCart = Effect.fnUntraced(function* (
   const resultParts: string[] = [
     alreadyAdded
       ? `These ${cartQuantitySummary(lineItems)} were already added to your Kroger cart from list "${list.name}" for ${modality}.`
-      : `Added ${cartQuantitySummary(lineItems)} from list "${list.name}" to cart for ${modality}. ${shoppingStoreLabel(resolved)}.\n${cartable.map(({ item, upc }) => `  - ${item.productName} x${item.quantity} | upc=${upc}`).join("\n")}`,
+      : `Added ${cartQuantitySummary(lineItems)} from list "${list.name}" to cart for ${modality}. ${shoppingStoreLabel(resolved)}.\n${RETAILER_TEXT_NOTICE}\n${cartable.map(({ item, upc }) => `  - ${item.productName} x${item.quantity} | upc=${upc}`).join("\n")}`,
   ];
 
   if (status === "added_after_edit") {
