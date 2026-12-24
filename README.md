@@ -19,10 +19,11 @@ Use the Node.js version in [.node-version](.node-version) and the pnpm version p
 
 ```sh
 pnpm install
-cp .dev.vars.example .dev.vars
 pnpm db:migrate:local
 pnpm start   # or `pnpm dev` to rebuild views on change
 ```
+
+`pnpm start` and `pnpm dev` check [.env.schema](.env.schema) with [Varlock](https://varlock.dev) and get any secrets from the `/grocery-shopping-mcp` folder of our Infisical, using the macOS Keychain login set up in the homelab repo. Infisical must be reachable to start. Without that login, start with `NO_INFISICAL=true pnpm start`; the schema's defaults cover local development. A `.dev.vars` file (see [.dev.vars.example](.dev.vars.example)) replaces those values, so delete it to use them.
 
 The Worker is served at `https://ai-shopping-mcp.localhost`. Sign-in needs the shared Auth Worker running with its `KrogerTokens` entrypoint and the resource `https://ai-shopping-mcp.localhost/mcp` allowed. Kroger credentials live in Auth, not here; the Kroger application needs `profile.compact`, `cart.basic:write` and `product.compact`.
 
