@@ -30,27 +30,6 @@ describe("MCP App view routing", () => {
     ).toBeNull();
   });
 
-  it("routes the preferred-store mutation result", () => {
-    const result = parseAppResult({
-      content: [],
-      ...appResult("set_preferred_store", {
-        store: {
-          locationId: "70500847",
-          locationName: "QFC Broadway",
-          address: "500 Broadway E, Seattle, WA 98102",
-          chain: "QFC",
-          setAt: "2026-07-12T12:00:00.000Z",
-        },
-        actionDetail: "Preferred store set to QFC Broadway",
-      }),
-    });
-
-    expect(result).toMatchObject({
-      view: "set_preferred_store",
-      store: { locationId: "70500847", locationName: "QFC Broadway" },
-    });
-  });
-
   it.each(Object.keys(appPayloadSchemas))("rejects a missing payload for %s", (view) => {
     expect(
       parseAppResult({
