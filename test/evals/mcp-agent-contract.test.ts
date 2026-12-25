@@ -109,36 +109,6 @@ describe("MCP agent contract", () => {
       "update_meal_plan",
       "update_shopping_list",
     ]);
-
-    // Folded into the tools above; one home per question.
-    for (const removed of [
-      "add_shopping_list_items",
-      "add_to_inventory",
-      "edit_shopping_list_item",
-      "get_meal_planning_context",
-      "get_product",
-      "get_store",
-      "remove_from_inventory",
-      "view_cart",
-    ]) {
-      expect(toolNames).not.toContain(removed);
-    }
-
-    expect(toolNames).not.toContain("add_to_cart");
-    expect(toolNames).not.toContain("add_kitchen_equipment");
-    expect(toolNames).not.toContain("add_pantry_items");
-    expect(toolNames).not.toContain("clear_kitchen_equipment");
-    expect(toolNames).not.toContain("clear_pantry");
-    expect(toolNames).not.toContain("get_location_details");
-    expect(toolNames).not.toContain("get_product_details");
-    expect(toolNames).not.toContain("manage_equipment");
-    expect(toolNames).not.toContain("manage_pantry");
-    expect(toolNames).not.toContain("mark_order_placed");
-    expect(toolNames).not.toContain("plan_meals");
-    expect(toolNames).not.toContain("remove_kitchen_equipment");
-    expect(toolNames).not.toContain("remove_pantry_items");
-    expect(toolNames).not.toContain("search_locations");
-    expect(toolNames).not.toContain("set_preferred_location");
   });
 
   it("publishes compatible MCP App resource metadata", async () => {
