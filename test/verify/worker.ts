@@ -89,7 +89,7 @@ globalThis.fetch = async (input, init) => {
 
 export class KrogerTokens extends WorkerEntrypoint {
   accessToken(subject: string) {
-    return subject === "shopper" || subject === "partner"
+    return subject.startsWith("shopper-")
       ? { accessToken: "fixture", expiresAt: Date.now() + 3_600_000 }
       : null;
   }

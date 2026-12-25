@@ -11,9 +11,8 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     port: Number(process.env.PORT ?? 8788),
-    ...(portlessUrl && {
-      allowedHosts: [portlessUrl.hostname],
-      origin: portlessUrl.origin,
-    }),
+    // The Worker loads its views from ASSETS under this host (src/utils/view-resource.ts).
+    allowedHosts: ["assets.invalid", ...(portlessUrl ? [portlessUrl.hostname] : [])],
+    ...(portlessUrl && { origin: portlessUrl.origin }),
   },
 });

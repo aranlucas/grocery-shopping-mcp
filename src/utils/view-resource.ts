@@ -4,6 +4,9 @@ import type { McpRegistration } from "./effect-mcp.js";
 
 export const APP_VIEW_URI = "ui://shopping-app";
 
+/** ASSETS ignores the host, but Vite's dev server refuses hosts it does not list (vite.config.ts). */
+export const VIEW_ASSETS_HOST = "assets.invalid";
+
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 
 const ERROR_HTML = `<!DOCTYPE html>
@@ -19,7 +22,7 @@ async function loadViewHtml(env: Pick<Env, "ASSETS">, htmlPath: string): Promise
       throw new Error("ASSETS binding not available");
     }
 
-    const url = new URL(htmlPath, "https://assets.invalid");
+    const url = new URL(htmlPath, `https://${VIEW_ASSETS_HOST}`);
     const response = await assets.fetch(new Request(url.toString()));
 
     if (!response.ok) {
