@@ -194,8 +194,15 @@ describe("saved dinner plan to reviewed cart (real MCP wire, fixture Kroger)", (
   it("rejects incomplete, stale and invalid reviews without preparing or calling Kroger cart", async () => {
     const plan = await create();
     const args = { planId: plan.id, expectedVersion: plan.version };
+    // The shopper must learn what is missing; a storage error would only ask for a retry.
     expect(await client.callTool({ name: "prepare_meal_plan", arguments: args })).toMatchObject({
       isError: true,
+      structuredContent: {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Review every current ingredient before preparing the list.",
+        },
+      },
     });
     const key = aggregateMealPlan(plan).ingredients[0].key;
 
