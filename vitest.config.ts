@@ -69,9 +69,6 @@ export default defineConfig({
           fileParallelism: false,
           sequence: { groupOrder: 1 },
           setupFiles: ["./test/setup-worker.ts"],
-          // With @cloudflare/vitest-plugin 1.4.3, a worker that loads modules
-          // another test file already cached exits during startup.
-          fsModuleCache: false,
           include: ["test/**/*.test.ts"],
           exclude: ["test/node/**"],
         },
