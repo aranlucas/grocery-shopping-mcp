@@ -1,16 +1,24 @@
-// Runs the Worker locally with fake credentials. It writes access tokens for two shoppers with
-// linked Kroger accounts (shopper, partner) and one without to .cloudflare/verify; worker.ts serves the matching key.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+// Runs the Worker locally with fake credentials, on the repository's own dev server settings.
+// It writes access tokens to .cloudflare/verify: numbered shoppers with a linked Kroger account,
+// so each check can start with a new one (Doctor uses 0), and `unlinked` without. worker.ts serves the matching key.
+import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath, URL } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { defineConfig } from "vite";
 import { AUTH_ISSUER } from "../../src/auth-issuer.ts";
+import devConfig from "../../vite.config.ts";
+
+if (!process.env.PORTLESS_URL) {
+  throw new Error("Start this through portless; see .agents/skills/verify/SKILL.md");
+}
 
 // The Worker requires an https resource. Its host must match the request's Host header.
-const resource = "https://127.0.0.1:5320/mcp";
+const resource = `https://${new URL(process.env.PORTLESS_URL).host}/mcp`;
 
-const state = fileURLToPath(new URL("../../.cloudflare/verify", import.meta.url));
+const subjects = [...Array.from({ length: 41 }, (_, index) => `shopper-${index}`), "unlinked"];
+
+const tokens = fileURLToPath(new URL("../../.cloudflare/verify", import.meta.url));
 
 export default defineConfig(async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
@@ -26,25 +34,17 @@ export default defineConfig(async () => {
       .setExpirationTime("1h")
       .sign(privateKey);
 
-  await mkdir(state, { recursive: true });
-  await writeFile(`${state}/shopper-token`, await sign("shopper"));
-  await writeFile(`${state}/partner-token`, await sign("partner"));
-  await writeFile(`${state}/unlinked-token`, await sign("unlinked"));
+  await mkdir(tokens, { recursive: true });
+  await Promise.all(
+    subjects.map(async (subject) => writeFile(`${tokens}/${subject}.token`, await sign(subject))),
+  );
 
   return {
-    publicDir: "dist/views",
-    resolve: { tsconfigPaths: true },
-    // The Worker loads view HTML from ASSETS as https://assets.invalid.
-    server: { host: "127.0.0.1", port: 5320, strictPort: true, allowedHosts: ["assets.invalid"] },
+    ...devConfig,
     plugins: [
-      {
-        // @cloudflare/vite-plugin 2.2.3 denies dev access to every import of cloudflare.config.ts,
-        // including this file the Worker needs.
-        name: "load-config-import",
-        load: (id: string) => (id.endsWith("/src/auth-issuer.ts") ? readFile(id, "utf8") : null),
-      },
       cloudflare({
-        persistState: { path: state },
+        // Servers that start together can pick the same inspector port.
+        inspectorPort: false,
         types: { generate: false },
         config: (loaded) => ({
           ...loaded,
@@ -54,7 +54,7 @@ export default defineConfig(async () => {
             env: {
               ...loaded.worker.env,
               MCP_RESOURCE_URL: { type: "text", value: resource },
-              BETTER_AUTH_JWKS_URL: { type: "text", value: `${AUTH_ISSUER}/jwks` },
+              BETTER_AUTH_JWKS_URL: { type: "text", value: "https://auth.invalid/jwks" },
               MCP_ALLOWED_ORIGINS: { type: "text", value: "[]" },
               VERIFY_JWKS: { type: "text", value: JSON.stringify({ keys: [jwk] }) },
               AUTH: { type: "worker", worker: loaded.worker.name, exportName: "KrogerTokens" },

@@ -43,12 +43,13 @@ const milk = [
 const LOST_REPLY_UPC = "0000000000500";
 
 async function kroger(request: Request) {
-  const { pathname, searchParams } = new URL(request.url);
+  const { pathname, search, searchParams } = new URL(request.url);
+
+  // The log is evidence: every call in order, so a cart write that is not there never happened.
+  const body = await request.text();
+  console.warn(`KROGER ${request.method} ${pathname}${search} ${body}`);
 
   if (request.method === "PUT" && pathname === "/v1/cart/add") {
-    const body = await request.text();
-    console.warn(`KROGER CART PUT ${body}`);
-
     return new Response(null, { status: body.includes(LOST_REPLY_UPC) ? 503 : 204 });
   }
 
@@ -89,7 +90,7 @@ globalThis.fetch = async (input, init) => {
 
 export class KrogerTokens extends WorkerEntrypoint {
   accessToken(subject: string) {
-    return subject === "shopper" || subject === "partner"
+    return subject.startsWith("shopper-")
       ? { accessToken: "fixture", expiresAt: Date.now() + 3_600_000 }
       : null;
   }

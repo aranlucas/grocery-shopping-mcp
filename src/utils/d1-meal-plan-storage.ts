@@ -127,7 +127,7 @@ export function createD1MealPlanStore(db: ShoppingDatabase, userId: string) {
         }
 
         yield* attempt(() => requireDraftVersion(current, expectedVersion));
-        const items = newListItems(mealPlanItems(current));
+        const items = yield* attempt(() => newListItems(mealPlanItems(current)));
         const listId = items.length ? `list_${crypto.randomUUID().replaceAll("-", "")}` : null;
         const now = new Date().toISOString();
 
