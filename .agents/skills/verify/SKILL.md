@@ -23,14 +23,34 @@ sum_sources() { list_sources | grep -vxF '.claude/skills/verify' | (cd "${1:?}" 
 unused_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 run_portless() { clean_env "$COPY/node_modules/.bin/portless" "$@"; }
 serve_copy() { cd "$COPY" && run_portless run --no-worktree --name "$1" node_modules/.bin/vite --config "$2"; }
-wait_for() { local i; for i in $(seq 240); do sleep 0.5; clean_env curl -q -sf -m 10 -o /dev/null "$1" && return 0; kill -0 "$2" || return 1; done; return 1; }
+wait_for() { local i; for i in $(seq 240); do remember_tree "$2" || return 1; sleep 0.5; clean_env curl -q -sf -m 10 -o /dev/null "$1" && { remember_tree "$2"; return $?; }; kill -0 "$2" || return 1; done; return 1; }
+remember_tree() {
+  local stamp snapshot
+  stamp=$(LC_ALL=C ps -p "$1" -o lstart=) && [ -n "$stamp" ] || return 1
+  stamp=$(printf '%s' "$stamp" | sed 's/ *$//')
+  local prior; prior=$(awk -v p="$1" '$1==p {sub(/^[0-9]+ /,""); print; exit}' "$RUN/owned") || return 1
+  [ -z "$prior" ] || [ "$prior" = "$stamp" ] || return 1
+  printf '%s %s\n' "$1" "$stamp" >> "$RUN/owned" || return 1
+  snapshot=$(LC_ALL=C command ps -ax -o pid=,ppid=,lstart=) || return 1
+  printf '%s\n' "$snapshot" | awk -v root="$1" -v stamp="$stamp" '
+    { parent[$1]=$2; pid=$1; sub(/^ *[0-9]+ +[0-9]+ +/, ""); sub(/ +$/, ""); birth[pid]=$0 }
+    END { if (birth[root] != stamp) exit 1; for (id in parent) { p=id; while (p>1 && p!=root) p=parent[p]; if (p==root && id!=root) print id, birth[id] } }' >> "$RUN/owned"
+}
+start_proxy() {
+  local proxy i
+  (cd "$COPY" && run_portless proxy start --foreground -p "$PROXY_PORT") > "$EVIDENCE/proxy.log" 2>&1 & proxy=$!
+  for i in $(seq 60); do remember_tree "$proxy" || return 1; if [ -s "$RUN/portless/proxy.pid" ] && run_portless doctor | grep -q 'PID file points to the responding proxy'; then return 0; fi; sleep 0.25; done
+  return 1
+}
 launch() {
   [ -n "$RUN" ] && [ -n "$EVIDENCE" ] && grep -qs '"name": "ai-shopping-mcp"' "$REPO/package.json" || { echo "STOP: not in the repository root, or no temporary folder"; return 1; }
-  : > "$RUN/ports" && : > "$RUN/.verify-run" && mkdir -p "$EVIDENCE" "$RUN/home" "$COPY" || return 1
+  mkdir -p "$EVIDENCE" || return 1
+  printf '%s\n' "$RUN" "$(cd "$EVIDENCE" && pwd -P)" > "$RUN/.verify-run" && : > "$RUN/ports" && : > "$RUN/owned" && mkdir "$RUN/home" "$COPY" || return 1
   SUMS=$(sum_sources "$REPO") && [ -n "$SUMS" ] && list_sources | tar -C "$REPO" -cf "$RUN/copy.tar" -T - && tar -xf "$RUN/copy.tar" -C "$COPY" || return 1
   (cd "$COPY" && clean_env pnpm install --frozen-lockfile && clean_env pnpm build:views && clean_env pnpm db:migrate:local && clean_env npm install --silent --prefix "$RUN/cli" @modelcontextprotocol/inspector@2.20.0 @playwright/cli@0.1.27) > "$EVIDENCE/build.log" 2>&1 || return 1
   PROXY_PORT=$(unused_port) && [ -n "$PROXY_PORT" ] || return 1
   echo "$PROXY_PORT" > "$RUN/ports" || return 1
+  start_proxy || return 1
   URL=http://$NAME.localhost:$PROXY_PORT VIEWS=http://views.$NAME.localhost:$PROXY_PORT
   serve_copy $NAME test/verify/vite.config.ts > "$EVIDENCE/worker.log" 2>&1 & local worker=$!
   wait_for "$URL/" $worker || return 1
@@ -85,26 +105,76 @@ Everything goes in `$EVIDENCE`, outside the repository. `tools.log` has each cal
 In a new shell, paste the RUN, REPO and EVIDENCE line from Launch first.
 
 ```sh
+inspect_run() {
+  local processes folders
+  processes=$(ps -ax -o pid=) && folders=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) &&
+    printf '%s\n' "$processes" | grep -Eq "^ *$$ *$" && printf '%s\n' "$folders" | grep -Fxq "p$$" || { echo "STOP: incomplete process inspection"; return 1; }
+}
+same_process() {
+  local current
+  case "$1" in ''|*[!0-9]*|0|1) return 1;; esac
+  current=$(LC_ALL=C command ps -p "$1" -o lstart=) && [ -n "$current" ] && [ "$(printf '%s' "$current" | sed 's/ *$//')" = "$2" ]
+}
 list_ours() {
-  { cd /; ps -axww -o pid=,ppid=,command=; echo "== folders"; lsof -a -u "$(id -u)" -d cwd -Fpn 2> /dev/null; } | (cd / && RUN=${RUN:?} ME=$$ awk '
-    /^== folders$/ { folders = 1; next }
-    !folders { pid = $1; parent[pid] = $2; sub(/^ *[0-9]+ +[0-9]+ /, ""); command[pid] = $0; if (index($0, ENVIRON["RUN"] "/")) hit[pid] = 1; next }
-    /^p/ { pid = substr($0, 2); folder[pid] = 1 }
-    /^n/ && index(substr($0, 2) "/", ENVIRON["RUN"] "/") == 1 { hit[pid] = 1 }
-    END { me = ENVIRON["ME"]; if ((me in command) + (me in folder) < 2) exit 1; for (pid in hit) mine[pid] = command[pid] != command[me] || parent[pid] == 1 || ((me in hit) == 0 && command[parent[pid]] == command[me]); for (p = me; p > 1; p = parent[p]) mine[p] = 0; for (pid in mine) if (mine[pid]) print pid }')
+  local pid stamp
+  [ -f "$RUN/owned" ] && sort -u "$RUN/owned" > "$RUN/scan" || return 1
+  while read -r pid stamp; do
+    if same_process "$pid" "$stamp"; then printf '%s %s\n' "$pid" "$stamp"
+    elif kill -0 "$pid" 2>/dev/null; then echo "STOP: changed or unknown identity $pid" >&2; return 1; fi
+  done < "$RUN/scan"
+}
+signal_ours() {
+  local pid stamp
+  while read -r pid stamp; do
+    if same_process "$pid" "$stamp"; then kill "-$1" "$pid" 2>/dev/null || return 1; fi
+  done < "$RUN/live"
+}
+idle_run() {
+  local folders
+  folders=$(command lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) && printf '%s\n' "$folders" | grep -Fxq "p$$" || return 1
+  if printf '%s\n' "$folders" | grep '^n' | grep -Fq "n$RUN/"; then return 1; fi
+  if printf '%s\n' "$folders" | grep -Fxq "n$RUN"; then return 1; fi
+  env -i PATH="$PATH" HOME="$RUN/home" node --input-type=module -e '
+    import { createServer } from "node:net";
+    import { readFileSync } from "node:fs";
+    import { once } from "node:events";
+    for (const value of new Set(readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean))) {
+      for (const host of ["127.0.0.1", "::1"]) {
+        const server = createServer().listen(Number(value), host);
+        await once(server, "listening");
+        const closed = once(server, "close");
+        server.close();
+        await closed;
+      }
+    }' "$RUN/ports"
+}
+own_run() {
+  [ -n "$RUN" ] && [ "$RUN" != / ] && [ "$RUN" = "$(cd "$RUN" && pwd -P)" ] && [ -n "$EVIDENCE" ] && [ -d "$EVIDENCE" ] && [ -f "$RUN/.verify-run" ] && [ ! -L "$RUN/.verify-run" ] &&
+    printf '%s\n' "$RUN" "$(cd "$EVIDENCE" && pwd -P)" | cmp -s - "$RUN/.verify-run" || { echo "STOP: wrong run or evidence folder"; return 1; }
 }
 clean_up() {
-  [ -n "$RUN" ] && [ -f "$RUN/.verify-run" ] || { echo "STOP: RUN is not the folder of a run"; return 1; }
-  list_ours > /dev/null || { echo "STOP: ps or lsof does not work here; nothing was stopped or removed"; return 1; }
-  list_ours | xargs kill 2> /dev/null; for i in $(seq 20); do [ -z "$(list_ours)" ] && break; sleep 0.5; done
-  list_ours | xargs kill -9 2> /dev/null; sleep 0.5; local left; left=$(list_ours) && [ -z "$left" ] && echo "all processes stopped" || { echo "STILL RUNNING:" $left; return 1; }
-  local ports; ports=$(sort -un "$RUN/ports" | paste -sd, -)
-  if [ -n "$ports" ] && lsof -nP -iTCP:"$ports" -sTCP:LISTEN; then echo "Port still in use"; return 1; fi
+  local i session
+  own_run && inspect_run && list_ours > "$RUN/live" || return 1
+  if [ -f "$RUN/browser.json" ]; then
+    for session in "${RUN##*/}"; do
+      (cd "$EVIDENCE" && env -i PATH="$PATH" HOME="$RUN/home" TMPDIR="${TMPDIR:-/tmp}" "$RUN/cli/node_modules/.bin/playwright-cli" -s="$session" close </dev/null) || return 1
+    done
+  fi
+  for i in $(seq 24); do
+    inspect_run && list_ours > "$RUN/live" || return 1
+    [ -s "$RUN/live" ] || break
+    if [ "$i" = 1 ]; then signal_ours TERM; elif [ "$i" = 21 ]; then signal_ours KILL; fi
+    sleep 0.5
+  done
+  inspect_run && list_ours > "$RUN/live" && [ ! -s "$RUN/live" ] && idle_run || { echo "STOP: cannot confirm shutdown"; return 1; }
+  own_run && echo "all processes stopped" || return 1
   rm -rf "${RUN:?}" && CHECKED= && echo "run folder removed" || { echo "STILL THERE: $RUN"; return 1; }
   [ -d "$EVIDENCE" ] && ls "$EVIDENCE" || return 1; echo "evidence: $EVIDENCE"; git -C "${REPO:?}" --no-pager status --short
 }
 clean_up
 ```
+
+Launch records each server and its descendants. Cleanup checks their start times again before each signal and closes the named browser sessions. A remaining working directory or busy port blocks removal. Keep the evidence.
 
 ## Report
 

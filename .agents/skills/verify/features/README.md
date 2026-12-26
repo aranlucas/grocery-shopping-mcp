@@ -40,7 +40,7 @@ cart_writes_are() {
 raw_browser() { (cd "${EVIDENCE:?}" && clean_env "$RUN/cli/node_modules/.bin/playwright-cli" -s="${RUN##*/}" "$@"); }
 pw() { passed && raw_browser "$@"; }
 act() { local out; out=$(pw --raw "$@" 2>&1) || { echo "FAILED: $*"; echo "$out" | head -8; return 1; }; }
-read_page() { pw --raw eval "$1" | jq -r .; }
+read_page() { local result; result=$(pw --raw eval "$1") && printf '%s\n' "$result" | jq -er 'if . == false then "false" else . end'; }
 press_button() { act click "getByRole('button', { name: '$1', exact: true })"; }
 tick() { act click "getByRole('checkbox', { name: '$1' })"; }
 open_preview() { act goto "$VIEWS/preview.html" && act select "getByRole('combobox', { name: 'Preview view' })" "$1"; }

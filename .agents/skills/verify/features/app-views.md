@@ -21,7 +21,7 @@ Read the view as a client does. It must be the built file, not the error page.
 
 ```sh
 new_shopper; inspect_view() { as_shopper "$SHOPPER" --method resources/read --uri ui://shopping-app | jq -j '.result.contents[0].text'; }
-passed && inspect_view > "$EVIDENCE/view.html"; equal "view differs from the build" "$(cmp "$EVIDENCE/view.html" "$COPY/dist/views/mcp-app.html" 2>&1)" ""
+passed && inspect_view > "$EVIDENCE/view.html" && cmp "$EVIDENCE/view.html" "$COPY/dist/views/mcp-app.html" && echo "ok view matches the build"
 ```
 
 Change a quantity. When the action fails, the old quantity must come back.
@@ -51,7 +51,7 @@ act screenshot --filename=check-phone-dark.png --full-page
 for view in deals products list lists check empty failed; do open_preview $view; equal "$view scrolls sideways by" "$(read_page '() => document.documentElement.scrollWidth - innerWidth')" 0; done
 open_preview deals; shows 'Fresh Strawberries'; act screenshot --filename=deals-phone.png --full-page
 act resize 1280 900; act screenshot --filename=deals-desktop.png
-equal "page errors" "$(pw --raw console error | grep '^\[ERROR\]' | grep -v favicon)" ""
+errors=$(pw --raw console error) && equal "page errors" "$(printf '%s\n' "$errors" | grep '^\[ERROR\]' | grep -v favicon)" "" || { echo "FAILED: browser console"; false; }
 ```
 
 Open the five screenshots.
