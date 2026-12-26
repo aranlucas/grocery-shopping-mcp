@@ -54,6 +54,8 @@ export default defineConfig(async () => {
             env: {
               ...loaded.worker.env,
               MCP_RESOURCE_URL: { type: "text", value: resource },
+              BETTER_AUTH_JWKS_URL: { type: "text", value: `${AUTH_ISSUER}/jwks` },
+              MCP_ALLOWED_ORIGINS: { type: "text", value: "[]" },
               VERIFY_JWKS: { type: "text", value: JSON.stringify({ keys: [jwk] }) },
               AUTH: { type: "worker", worker: loaded.worker.name, exportName: "KrogerTokens" },
             },
