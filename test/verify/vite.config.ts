@@ -1,6 +1,6 @@
 // Runs the Worker locally with fake credentials, on the repository's own dev server settings.
 // It writes access tokens to .cloudflare/verify: numbered shoppers with a linked Kroger account,
-// so each check can start with a new one, and `unlinked` without. worker.ts serves the matching key.
+// so each check can start with a new one (Doctor uses 0), and `unlinked` without. worker.ts serves the matching key.
 import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath, URL } from "node:url";
 import { cloudflare } from "@cloudflare/vite-plugin";
@@ -16,9 +16,9 @@ if (!process.env.PORTLESS_URL) {
 // The Worker requires an https resource. Its host must match the request's Host header.
 const resource = `https://${new URL(process.env.PORTLESS_URL).host}/mcp`;
 
-const subjects = [...Array.from({ length: 40 }, (_, index) => `shopper-${index + 1}`), "unlinked"];
+const subjects = [...Array.from({ length: 41 }, (_, index) => `shopper-${index}`), "unlinked"];
 
-const state = fileURLToPath(new URL("../../.cloudflare/verify", import.meta.url));
+const tokens = fileURLToPath(new URL("../../.cloudflare/verify", import.meta.url));
 
 export default defineConfig(async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
@@ -34,16 +34,15 @@ export default defineConfig(async () => {
       .setExpirationTime("1h")
       .sign(privateKey);
 
-  await mkdir(state, { recursive: true });
+  await mkdir(tokens, { recursive: true });
   await Promise.all(
-    subjects.map(async (subject) => writeFile(`${state}/${subject}.token`, await sign(subject))),
+    subjects.map(async (subject) => writeFile(`${tokens}/${subject}.token`, await sign(subject))),
   );
 
   return {
     ...devConfig,
     plugins: [
       cloudflare({
-        persistState: { path: state },
         // Servers that start together can pick the same inspector port.
         inspectorPort: false,
         types: { generate: false },

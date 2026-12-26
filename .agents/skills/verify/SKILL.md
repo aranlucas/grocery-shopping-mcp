@@ -1,107 +1,111 @@
 ---
 name: verify
-description: Verify grocery-shopping-mcp by running the Worker locally and calling its real MCP tools (store, product search, shopping lists, cart) against a stubbed Kroger, then driving the MCP App views in a browser. Use before shipping a change to tools, cart safety, auth, storage or views; skip for docs-only or test-only changes.
+description: Verify grocery-shopping-mcp by running the Worker locally and calling its real MCP tools (stores, product search, shopping lists, households, meal plans, cart) against a stubbed Kroger, then driving the MCP App views in a browser. Use before shipping a change to tools, cart safety, auth, storage or views; skip for docs-only or test-only changes.
 ---
 
 # Verify grocery-shopping-mcp
 
-`pnpm check` covers the suites. This drives the real Worker over MCP with a throwaway D1. `test/verify/` supplies fake tokens and stubs Kroger, Auth's signing key and Auth's Kroger token RPC, so no cart is real. Run everything from the repository root in one shell.
+`pnpm check` covers the suites. This drives the real Worker over MCP with an empty local D1. `test/verify/` supplies fake tokens and stubs Kroger, Auth's signing key and Auth's Kroger tokens, so no cart is real and no secrets are needed.
+
+Run everything from the repository root in one zsh or bash shell. Needs `pnpm`, `npm`, `jq`, `lsof` and Google Chrome.
 
 ## Launch
 
-Ports 5320 and 4173 must be free; two runs cannot share them.
+The run builds a copy of your working tree, without ignored files, `.dev.vars` or `.env*`, in a folder of its own, with an empty home folder and none of your shell's variables. Runs use separate ports, storage and Worker registries. Only this step uses the network, for packages.
 
 ```sh
-OUT=$(mktemp -d); STATE=.cloudflare/verify; rm -rf $STATE
-pnpm build:views
-pnpm exec cf d1 migrations apply 7a03710e-48aa-445c-832d-fb14197e064b --local --persist-to $STATE --dir ./migrations --pattern './migrations/{*.sql,*/migration.sql}'
-pnpm exec vite -c test/verify/vite.config.ts > $OUT/vite.log 2>&1 & VITE=$!
-curl -s --retry 40 --retry-delay 1 --retry-connrefused http://127.0.0.1:5320/.well-known/oauth-protected-resource/mcp
-AUTH="Authorization: Bearer $(cat $STATE/shopper-token)"
-inspect() { npx -y @modelcontextprotocol/inspector@2.20.0 --cli --server-url http://127.0.0.1:5320/mcp --stored-auth-only --protocol-era modern --format json "$@"; }
-call() { inspect --header "$AUTH" --method tools/call --tool-name "$1" --tool-args-json "$2"; }
+REPO=$PWD NAME=verify.grocery-shopping-mcp URL= VIEWS= CHECKED= PROXY_PORT= SUMS= SHOPPERS=0 SHOPPER= ZIP=10000 EVIDENCE=${VERIFY_EVIDENCE:-$(mktemp -d)}
+RUN=$(mktemp -d) && RUN=$(cd "$RUN" && pwd -P) || RUN=
+COPY=$RUN/app
+clean_env() { [ -n "$RUN" ] && env -i PATH="$PATH" HOME="$RUN/home" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 HUSKY=0 WRANGLER_SEND_METRICS=false CF_SEND_TELEMETRY=false CLOUDFLARE_CF_FETCH_ENABLED=false CLOUDFLARE_DEV_REGISTRY_PATH="$RUN/registry" MCP_STORAGE_DIR="$RUN/inspector" PORTLESS_STATE_DIR="$RUN/portless" PORTLESS_HTTPS=0 PORTLESS_SYNC_HOSTS=0 PORTLESS_PORT="$PROXY_PORT" "$@" < /dev/null; }
+list_sources() { (cd "${REPO:?}" && comm -23 <(git -c core.quotePath=false ls-files -co --exclude-standard | sort -u) <(git -c core.quotePath=false ls-files -d | sort -u) | grep -vE '(^|/)(\.env|\.dev\.vars)[^/]*$|^\.agents/skills/e2e$'); }
+sum_sources() { list_sources | grep -vxF '.claude/skills/verify' | (cd "${1:?}" && [ "$(readlink .claude/skills/verify)" = ../../.agents/skills/verify ] && tr '\n' '\0' | xargs -0 shasum 2> /dev/null); }
+unused_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
+run_portless() { clean_env "$COPY/node_modules/.bin/portless" "$@"; }
+serve_copy() { cd "$COPY" && run_portless run --no-worktree --name "$1" node_modules/.bin/vite --config "$2"; }
+wait_for() { local i; for i in $(seq 240); do sleep 0.5; clean_env curl -q -sf -m 10 -o /dev/null "$1" && return 0; kill -0 "$2" || return 1; done; return 1; }
+launch() {
+  [ -n "$RUN" ] && [ -n "$EVIDENCE" ] && grep -qs '"name": "ai-shopping-mcp"' "$REPO/package.json" || { echo "STOP: not in the repository root, or no temporary folder"; return 1; }
+  : > "$RUN/ports" && : > "$RUN/.verify-run" && mkdir -p "$EVIDENCE" "$RUN/home" "$COPY" || return 1
+  SUMS=$(sum_sources "$REPO") && [ -n "$SUMS" ] && list_sources | tar -C "$REPO" -cf "$RUN/copy.tar" -T - && tar -xf "$RUN/copy.tar" -C "$COPY" || return 1
+  (cd "$COPY" && clean_env pnpm install --frozen-lockfile && clean_env pnpm build:views && clean_env pnpm db:migrate:local && clean_env npm install --silent --prefix "$RUN/cli" @modelcontextprotocol/inspector@2.20.0 @playwright/cli@0.1.27) > "$EVIDENCE/build.log" 2>&1 || return 1
+  PROXY_PORT=$(unused_port) && [ -n "$PROXY_PORT" ] || return 1
+  echo "$PROXY_PORT" > "$RUN/ports" || return 1
+  URL=http://$NAME.localhost:$PROXY_PORT VIEWS=http://views.$NAME.localhost:$PROXY_PORT
+  serve_copy $NAME test/verify/vite.config.ts > "$EVIDENCE/worker.log" 2>&1 & local worker=$!
+  wait_for "$URL/" $worker || return 1
+  serve_copy views.$NAME vite.views.config.ts > "$EVIDENCE/views.log" 2>&1 & local views=$!
+  wait_for "$VIEWS/preview.html" $views
+}
+printf 'RUN=%q REPO=%q EVIDENCE=%q\n' "$RUN" "$REPO" "$EVIDENCE"; launch; echo "launch $?"
 ```
 
-Ready when the metadata names `https://127.0.0.1:5320/mcp`. Each start signs new tokens, valid for an hour. `--protocol-era modern` is required: the server accepts only MCP `2026-07-28`.
+`launch 0` means that both servers answer; Doctor proves that they are this app. Otherwise read the logs in `$EVIDENCE`, clean up and stop. After an edit: Clean up, then Launch, Helpers and Doctor again.
 
-## Drive the tools
+## Helpers
+
+Paste [the shared helpers](features/README.md#helpers) in the same shell before Doctor.
+
+## Doctor
 
 ```sh
-inspect --method tools/list
-inspect --header "Authorization: Bearer $(cat $STATE/unlinked-token)" --method tools/list
-inspect --header "$AUTH" --method tools/list --strict
-call shop_for_items '{"items":[{"name":"milk"}]}'
-call search_stores '{"zipCode":"98105"}'
-call set_preferred_store '{"storeId":"70500847"}'
-call shop_for_items '{"items":[{"name":"milk","quantity":2},{"name":"unobtainium"}]}'
-inspect --header "$AUTH" --method tools/call --tool-name shop_for_items --app-info
-inspect --header "$AUTH" --method resources/read --uri ui://shopping-app > $OUT/view.json
-jq -r '.result.contents[0].text | length' $OUT/view.json
-grep -c 'Failed to load view' $OUT/vite.log
+server_is_ours() {
+  local route server
+  route=$(run_portless list --json | jq -er --arg h "$1.localhost" '.routes[] | select(.hostname == $h) | "\(.pid) \(.port)"') && ps -ww -o command= -p "${route% *}" | grep -qF "$RUN/" &&
+    echo "${route#* }" >> "$RUN/ports" && server=$(lsof -nP -t -iTCP:"${route#* }" -sTCP:LISTEN) && [ -n "$server" ] && [ "$(lsof -nP -a -p "$server" -d cwd -Fn | grep '^n')" = "n$COPY" ] &&
+    [ "$(lsof -nP -iTCP:"${route#* },$PROXY_PORT" -sTCP:LISTEN -Fn | grep '^n' | sort -u | grep -vE '^n(127\.0\.0\.1|\[::1\]):' | wc -l | tr -d ' ')" = 0 ] && echo "$1 is ours, on this machine only"
+}
+checks() {
+  local proxy
+  run_portless doctor > "$EVIDENCE/portless.txt" && grep -q "PID file points to the responding proxy" "$EVIDENCE/portless.txt" && proxy=$(lsof -nP -t -iTCP:"$PROXY_PORT" -sTCP:LISTEN | sort -u) && [ -n "$proxy" ] && [ "$proxy" = "$(cat "$RUN/portless/proxy.pid")" ] && echo "proxy is ours" &&
+    server_is_ours "$NAME" && server_is_ours "views.$NAME" &&
+    [ -n "$SUMS" ] && [ "$SUMS" = "$(sum_sources "$REPO")" ] && [ "$SUMS" = "$(sum_sources "$COPY")" ] && echo "build is current" &&
+    [ "$(clean_env curl -q -sf -m 10 "$URL/.well-known/oauth-protected-resource/mcp" | jq -r .resource)" = "https://$NAME.localhost:$PROXY_PORT/mcp" ] && echo "Worker names this run" &&
+    [ -s "$COPY/dist/views/mcp-app.html" ] && clean_env curl -q -sf -m 10 "$URL/mcp-app.html" | cmp - "$COPY/dist/views/mcp-app.html" && echo "Worker has this view" &&
+    [ "$(as_shopper shopper-0 --method tools/call --tool-name get_recipes --tool-args-json "$NOTHING" | jq -c .result.structuredContent)" = '{"recipes":[]}' ] && echo "sign-in and empty database work" &&
+    printf '{"browser":{"isolated":true,"launchOptions":{"args":["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE *.localhost"]}}}' > "$RUN/browser.json" &&
+    raw_browser open --config="$RUN/browser.json" "$VIEWS/preview.html" > /dev/null && [ "$(raw_browser --raw eval '() => location.origin + " " + document.title')" = "\"$VIEWS Shopping app preview\"" ] && echo "browser shows the preview"
+}
+doctor() { CHECKED=; checks > "$EVIDENCE/doctor.txt" 2>&1 && CHECKED=1; cat "$EVIDENCE/doctor.txt"; [ -n "$CHECKED" ] || { echo "STOP: Doctor failed after the last line above"; return 1; }; }
+doctor
 ```
 
-Expect exit **3** without a token and for a shopper with no linked Kroger account, **0** for the listing, and **5** (`NOT_FOUND`) for shopping before a store is set. The next search returns two milks, leaves out the out-of-stock one, and reports no results for `unobtainium`. `--app-info` shows `hasApp: true`. The view is hundreds of kilobytes of HTML, with 0 load failures.
+Expect eight lines. The checks stop at the first that fails, and every later step refuses to run until all have passed. The tokens last an hour; launch again for new ones.
 
-## Check a list and swap
+## Drive
 
-Milk was saved below today's price, and the Fairlife milk is out of stock.
+[features/README.md](features/README.md) lists each feature. Run the files your change touches, or all five for a change to the Worker entry point, auth, D1, dependencies or shared code.
 
-```sh
-LIST=$(call create_shopping_list '{"name":"Check","items":[{"upc":"0001111042850","productName":"Whole milk","quantity":2,"price":3.99},{"upc":"0081121202230","productName":"Fairlife milk"},{"productName":"Herbs"}]}' | grep -o 'list_[0-9a-f]\{32\}' | head -1)
-call check_shopping_list "{\"listId\":\"$LIST\"}" | tee $OUT/check.json
-ITEM=$(jq -r '.result.structuredContent.items[1].id' $OUT/check.json)
-call update_shopping_list "{\"listId\":\"$LIST\",\"change\":[{\"itemId\":\"$ITEM\",\"replacesUpc\":\"0081121202230\",\"upc\":\"0001111041700\",\"productName\":\"Kroger 2% Reduced Fat Milk\",\"price\":3.99}]}"
-call check_shopping_list "{\"listId\":\"$LIST\"}"
-```
+## Evidence
 
-Expect `price_up`, `out_of_stock` with one swap that saves $0.80, and `needs_match`. After the swap, the second item is `available` and the others are unchanged. No cart write is logged.
-
-## Share a list
-
-`$STATE/partner-token` is a second linked shopper. As the shopper, create a household and an invite with `manage_household`, and a list with that `householdId`. The partner must get `NOT_FOUND` for the list before joining, open and edit it after, and get `NOT_FOUND` again as soon as the shopper removes them.
-
-## Try to break the cart
-
-A cart write must never happen twice. `0000000000500` makes the stub accept the write and lose the reply.
-
-```sh
-LIST=$(call create_shopping_list '{"name":"Verify","items":[{"upc":"0001111041700","productName":"Milk","quantity":2}]}' | grep -o 'list_[0-9a-f]\{32\}' | head -1)
-call add_shopping_list_to_cart "{\"listId\":\"$LIST\"}"
-call add_shopping_list_to_cart "{\"listId\":\"$LIST\"}"
-call add_shopping_list_to_cart "{\"listId\":\"$LIST\",\"modality\":\"DELIVERY\"}"
-call add_shopping_list_to_cart '{"operationId":"lost","items":[{"upc":"0000000000500"}]}'
-call add_shopping_list_to_cart '{"operationId":"lost","items":[{"upc":"0000000000500"}]}'
-call add_shopping_list_to_cart '{}'
-grep 'KROGER CART PUT' $OUT/vite.log
-```
-
-Expect the first add to succeed and its retry to say `already_added`. Then four exits of **5**: `CONFLICT` for the changed modality, `MUTATION_OUTCOME_UNKNOWN` for both lost replies, and a validation error. The log must hold exactly **two** cart writes. For a new Kroger case, add a fixture to `test/verify/worker.ts`.
-
-## Drive the views
-
-```sh
-pnpm exec vite --config vite.views.config.ts --host 127.0.0.1 --port 4173 --strictPort > $OUT/views.log 2>&1 & VIEWS=$!
-curl -s -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:4173/preview.html
-pw() { (cd $OUT && npx -y @playwright/cli@latest -s=grocery "$@"); }
-pw open http://127.0.0.1:4173/preview.html
-pw screenshot --filename=deals.png
-pw select "getByRole('combobox', { name: 'Preview view' })" list
-pw click "getByRole('checkbox', { name: 'Unknown cart outcome' })"
-pw click "getByRole('button', { name: 'Add 3 items to cart' })"
-pw find "confirmation was lost"
-pw snapshot
-pw screenshot --filename=unknown.png
-pw console
-```
-
-After an unknown outcome the view must warn and replace the add button with "Check Kroger cart" and "Not in cart? Add again". The only console error is the missing favicon. Look at both screenshots. Pick your view in the "Preview view" combobox; "Fail actions" makes every action fail.
+Everything goes in `$EVIDENCE`, outside the repository. `tools.log` has each call and answer, `worker.log` each request to the Kroger stub. Open every screenshot.
 
 ## Clean up
 
+In a new shell, paste the RUN, REPO and EVIDENCE line from Launch first.
+
 ```sh
-pw close; kill $VITE $VIEWS; rm -rf $STATE
+list_ours() {
+  { cd /; ps -axww -o pid=,ppid=,command=; echo "== folders"; lsof -a -u "$(id -u)" -d cwd -Fpn 2> /dev/null; } | (cd / && RUN=${RUN:?} ME=$$ awk '
+    /^== folders$/ { folders = 1; next }
+    !folders { pid = $1; parent[pid] = $2; sub(/^ *[0-9]+ +[0-9]+ /, ""); command[pid] = $0; if (index($0, ENVIRON["RUN"] "/")) hit[pid] = 1; next }
+    /^p/ { pid = substr($0, 2); folder[pid] = 1 }
+    /^n/ && index(substr($0, 2) "/", ENVIRON["RUN"] "/") == 1 { hit[pid] = 1 }
+    END { me = ENVIRON["ME"]; if ((me in command) + (me in folder) < 2) exit 1; for (pid in hit) mine[pid] = command[pid] != command[me] || parent[pid] == 1 || ((me in hit) == 0 && command[parent[pid]] == command[me]); for (p = me; p > 1; p = parent[p]) mine[p] = 0; for (pid in mine) if (mine[pid]) print pid }')
+}
+clean_up() {
+  [ -n "$RUN" ] && [ -f "$RUN/.verify-run" ] || { echo "STOP: RUN is not the folder of a run"; return 1; }
+  list_ours > /dev/null || { echo "STOP: ps or lsof does not work here; nothing was stopped or removed"; return 1; }
+  list_ours | xargs kill 2> /dev/null; for i in $(seq 20); do [ -z "$(list_ours)" ] && break; sleep 0.5; done
+  list_ours | xargs kill -9 2> /dev/null; sleep 0.5; local left; left=$(list_ours) && [ -z "$left" ] && echo "all processes stopped" || { echo "STILL RUNNING:" $left; return 1; }
+  local ports; ports=$(sort -un "$RUN/ports" | paste -sd, -)
+  if [ -n "$ports" ] && lsof -nP -iTCP:"$ports" -sTCP:LISTEN; then echo "Port still in use"; return 1; fi
+  rm -rf "${RUN:?}" && CHECKED= && echo "run folder removed" || { echo "STILL THERE: $RUN"; return 1; }
+  [ -d "$EVIDENCE" ] && ls "$EVIDENCE" || return 1; echo "evidence: $EVIDENCE"; git -C "${REPO:?}" --no-pager status --short
+}
+clean_up
 ```
 
 ## Report
 
-Give each command, its exit code and the output that proves the change. If launch failed, quote `$OUT/vite.log`. State that Kroger and Auth were stubbed; real sign-in, live Kroger data and the deployed Worker stay unverified. Against a real account, `add_shopping_list_to_cart` changes the user's Kroger cart and needs their explicit go-ahead.
+Give each step you ran, the line that proves it, the screenshot paths and the evidence path. Kroger and Auth were stubbed, the weekly ad was unavailable, and the views ran on sample data. Not covered: real sign-in, live Kroger data, the deployed Worker, and the views inside a real MCP client. Against a real account, `add_shopping_list_to_cart` changes the user's Kroger cart and needs their explicit go-ahead.
